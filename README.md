@@ -289,3 +289,8 @@ gen/gen_kernels.py    assembly generator
 tools/                kite, gmp_ref, xcheck, kbench, sweep_err, fit_bpw.py, sme_probe
 tests/                GMP comparisons, stage-kernel tests, known residues
 ```
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). PRST, which `kite-prst` falls back to and interoperates with, is a
+separate project by Pavel Atnashev with its own terms.
