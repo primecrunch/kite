@@ -2547,3 +2547,10 @@ the tail after the last Gerbicz block is computed at two FFT lengths instead of 
 No change to speed outside the tail, which now costs one extra context and under B squarings
 at the longer length. CI moved from the retired macos-14 runner to macos-15 and macos-26, and
 the release build to macos-15.
+
+## 2026-12-03 18:50: kite 0.1.18
+
+CUDA backend for NVIDIA GPUs (Linux), and a kite-prst host mode that runs several GPU tests at
+once in one process. The Apple Silicon engine is unchanged apart from proof points now being
+written by a background thread, with kite_prp syncing them before every checkpoint. The version is
+in the GPU measurement cache keys, so machines measure again with the new kernels. Not tagged yet.
