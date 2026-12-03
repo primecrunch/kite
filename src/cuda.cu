@@ -1833,6 +1833,45 @@ extern "C" const char *kite_cuda_device_name(void) {
     return name[0] ? name : NULL;
 }
 
+// Whether this build has GPU code for compute capability major.minor (tools/build-linux-cuda.sh
+// builds sm_75, 80, 86, 89, 90, 100 and 120, plus PTX for 120). A cubin runs on its own major
+// version at the same or a later minor; the PTX compiles for 12.0 and anything newer. A local
+// build (CMAKE_CUDA_ARCHITECTURES native) covers less, but runs where it was built.
+static int has_code_for(int major, int minor) {
+    return (major == 7 && minor >= 5) || major == 8 || major == 9 || major == 10 || major >= 12;
+}
+
+extern "C" int kite_cuda_devices(kite_gpu_device *out, int max, const char **why) {
+    int n = 0;
+    cudaError_t e = cudaGetDeviceCount(&n);
+    if (e != cudaSuccess) {
+        if (why) *why = cudaGetErrorString(e);
+        return -1;
+    }
+    for (int i = 0; i < n && i < max; i++) {
+        cudaDeviceProp p;
+        kite_gpu_device *d = &out[i];
+        memset(d, 0, sizeof *d);
+        d->index = i;
+        if (cudaGetDeviceProperties(&p, i) != cudaSuccess) continue;
+        snprintf(d->name, sizeof d->name, "%s", p.name);
+        const unsigned char *u = (const unsigned char *)p.uuid.bytes;
+        snprintf(d->uuid, sizeof d->uuid,
+                 "GPU-%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", u[0], u[1],
+                 u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
+        d->memory = p.totalGlobalMem;
+        d->cc_major = p.major;
+        d->cc_minor = p.minor;
+        d->compatible = has_code_for(p.major, p.minor);
+    }
+    return n;
+}
+
+extern "C" int kite_cuda_driver_version(void) {
+    int v = 0;
+    return cudaDriverGetVersion(&v) == cudaSuccess ? v : 0;
+}
+
 typedef struct {
     kite_ctx *ctx;
     uint64_t iters;

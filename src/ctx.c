@@ -433,6 +433,27 @@ const char *kite_gpu_name(const kite_ctx *ctx) {
     (void)ctx;
     return NULL;
 }
+#ifdef KITE_HAVE_CUDA
+int kite_cuda_devices(kite_gpu_device *out, int max, const char **why);
+int kite_cuda_driver_version(void);
+#endif
+int kite_gpu_devices(kite_gpu_device *out, int max, const char **why) {
+#ifdef KITE_HAVE_CUDA
+    return kite_cuda_devices(out, max, why);
+#else
+    (void)out;
+    (void)max;
+    if (why) *why = "kite was built without CUDA";
+    return -1;
+#endif
+}
+int kite_gpu_driver_version(void) {
+#ifdef KITE_HAVE_CUDA
+    return kite_cuda_driver_version();
+#else
+    return 0;
+#endif
+}
 double kite_max_roundoff(const kite_ctx *ctx) { return ctx->maxerr; }
 void kite_reset_roundoff(kite_ctx *ctx) { ctx->maxerr = 0; }
 void kite_set_roundoff_check(kite_ctx *ctx, uint32_t every) { ctx->err_every = every ? every : 1; }

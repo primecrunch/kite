@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define KITE_VERSION "0.1.18"
+#define KITE_VERSION "0.1.19"
 
 typedef struct kite_ctx kite_ctx;
 typedef struct kite_num kite_num;
@@ -56,6 +56,22 @@ int kite_gpu_tests_known(uint64_t k, uint64_t n);
 // GPU: a short description of the device a CUDA context runs on, e.g. "NVIDIA GeForce RTX
 // 5070", or NULL for other backends.
 const char *kite_gpu_name(const kite_ctx *ctx);
+
+// GPU: the devices CUDA can see. A process uses the first; to use another, start it with
+// CUDA_VISIBLE_DEVICES=<uuid> (kite-prst's host runs on one device that way).
+typedef struct {
+    int index;
+    char uuid[48];   // "GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", what CUDA_VISIBLE_DEVICES takes
+    char name[128];  // e.g. "NVIDIA GeForce RTX 5070"
+    uint64_t memory;  // bytes
+    int cc_major, cc_minor;  // compute capability
+    int compatible;  // kite has GPU code that runs on it
+} kite_gpu_device;
+// Fills up to max devices and returns how many there are, or -1 with *why set when CUDA cannot
+// be used (built without it, no driver, or one older than the CUDA runtime kite was built with).
+int kite_gpu_devices(kite_gpu_device *out, int max, const char **why);
+// The CUDA driver's version as major*1000 + minor*10 (12080 for 12.8), 0 if unknown.
+int kite_gpu_driver_version(void);
 
 kite_num *kite_num_new(kite_ctx *ctx);
 void kite_num_free(kite_ctx *ctx, kite_num *x);

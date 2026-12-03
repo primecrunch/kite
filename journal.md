@@ -2554,3 +2554,12 @@ CUDA backend for NVIDIA GPUs (Linux), and a kite-prst host mode that runs severa
 once in one process. The Apple Silicon engine is unchanged apart from proof points now being
 written by a background thread, with kite_prp syncing them before every checkpoint. The version is
 in the GPU measurement cache keys, so machines measure again with the new kernels. Not tagged yet.
+
+## 2026-12-03 19:10: kite 0.1.19, every GPU listed
+
+`kite-prst -gpu-info` lists each GPU CUDA can see, one tab-separated line each: index, UUID,
+name, memory, compute capability, CUDA driver version, and whether this build has GPU code for
+it (sm_75 to sm_120 cubins, PTX for 12.0 and later). A client that wants several GPUs starts one
+host per card with CUDA_VISIBLE_DEVICES=<UUID>, so kite's kernels need no device handling and
+the UUID keeps the right card whatever order CUDA lists them in. Checked on orca: a test pinned to
+the 5070's UUID ran; a made-up UUID reports no usable GPU.

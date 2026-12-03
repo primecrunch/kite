@@ -1094,21 +1094,27 @@ static int client_main(const char *path, int argc, char **argv) {
     }
 }
 
-// -gpu-info: the GPU's name, exit 1 if there is no usable one. -gpu-tests K N: how many tests of
-// that size to run on it at once (kite_gpu_tests; measured the first time, a few seconds), asked
-// of the host when KITE_HOST is set, so that a size is measured with the GPU to itself
-// (host_tests). For a client deciding whether and how to use the GPU; both need
-// KITE_BACKEND=cuda.
+// -gpu-info: the GPUs CUDA can see, one tab-separated line each: index, UUID (for
+// CUDA_VISIBLE_DEVICES), name, memory in bytes, compute capability, CUDA driver version, and
+// "compatible" or "incompatible" (kite has no GPU code for it). Exit 1, with the reason on stderr,
+// if CUDA cannot be used at all. -gpu-tests K N: how many tests of that size to run on the GPU at
+// once (kite_gpu_tests; measured the first time, a few seconds), asked of the host when
+// KITE_HOST is set, so that a size is measured with the GPU to itself (host_tests). For a client
+// deciding whether and how to use its GPUs.
 static int gpu_info(void) {
-    kite_opts o;
-    memset(&o, 0, sizeof o);
-    o.backend = KITE_BACKEND_CUDA;
-    kite_ctx *ctx = kite_ctx_new(3, 20000, -1, &o);
-    const char *name = ctx ? kite_gpu_name(ctx) : NULL;
-    if (name) printf("%s\n", name);
-    else fprintf(stderr, "kite-prst: no usable GPU\n");
-    if (ctx) kite_ctx_free(ctx);
-    return name ? 0 : 1;
+    kite_gpu_device d[64];
+    const char *why = "";
+    int n = kite_gpu_devices(d, 64, &why);
+    if (n <= 0) {
+        fprintf(stderr, "kite-prst: no NVIDIA GPU can be used: %s\n", n < 0 ? why : "none found");
+        return 1;
+    }
+    int v = kite_gpu_driver_version();
+    for (int i = 0; i < n && i < 64; i++)
+        printf("%d\t%s\t%s\t%" PRIu64 "\t%d.%d\t%d.%d\t%s\n", d[i].index, d[i].uuid, d[i].name,
+               d[i].memory, d[i].cc_major, d[i].cc_minor, v / 1000, v % 1000 / 10,
+               d[i].compatible ? "compatible" : "incompatible");
+    return 0;
 }
 
 int main(int argc, char **argv) {
