@@ -4,7 +4,9 @@
 #include "threads.h"
 
 #include <pthread.h>
+#ifdef __APPLE__
 #include <pthread/qos.h>
+#endif
 #include <stdatomic.h>
 #include <stdlib.h>
 
@@ -25,6 +27,7 @@ typedef struct {
     int id;
 } worker_arg;
 
+#if defined(__aarch64__)
 static inline uint64_t ticks(void) {
     uint64_t t;
     __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
@@ -37,19 +40,39 @@ static inline uint64_t tick_freq(void) {
     return f;
 }
 
+static inline void spin_hint(void) { __asm__ volatile("yield"); }
+#else
+#include <time.h>
+static inline uint64_t ticks(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static inline uint64_t tick_freq(void) { return 1000000000ull; }
+
+#if defined(__x86_64__)
+static inline void spin_hint(void) { __asm__ volatile("pause"); }
+#else
+static inline void spin_hint(void) {}
+#endif
+#endif
+
 static void *worker(void *a) {
     worker_arg *wa = a;
     kite_pool *p = wa->p;
     int id = wa->id;
     free(wa);
+#ifdef __APPLE__
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     uint64_t seen = 0, spin_ticks = tick_freq() / 200;  // spin ~5 ms before sleeping
     for (;;) {
         uint64_t g, t0 = ticks();
         while ((g = atomic_load_explicit(&p->gen, memory_order_acquire)) == seen) {
             if (atomic_load_explicit(&p->quit, memory_order_relaxed)) return NULL;
             if (ticks() - t0 < spin_ticks) {
-                __asm__ volatile("yield");
+                spin_hint();
                 continue;
             }
             pthread_mutex_lock(&p->mu);
@@ -68,7 +91,9 @@ kite_pool *kite_pool_new(int n) {
     if (n < 1) n = 1;
     kite_pool *p = calloc(1, sizeof *p);
     p->n = n;
+#ifdef __APPLE__
     if (n > 1) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     pthread_mutex_init(&p->mu, NULL);
     pthread_cond_init(&p->cv, NULL);
     p->th = calloc((size_t)n, sizeof(pthread_t));
@@ -109,5 +134,5 @@ void kite_pool_run(kite_pool *p, kite_pool_fn fn, void *arg) {
     pthread_cond_broadcast(&p->cv);
     pthread_mutex_unlock(&p->mu);
     fn(arg, 0, p->n);
-    while (atomic_load_explicit(&p->remaining, memory_order_acquire) != 0) __asm__ volatile("yield");
+    while (atomic_load_explicit(&p->remaining, memory_order_acquire) != 0) spin_hint();
 }

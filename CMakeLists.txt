@@ -1,41 +1,84 @@
 cmake_minimum_required(VERSION 3.20)
 # macOS 11 is the first release for Apple Silicon; nothing here needs a newer one.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
-project(kite C ASM)
+project(kite C)
 
 set(CMAKE_C_STANDARD 11)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
-set(CMAKE_C_FLAGS_RELEASE "-O3 -mcpu=apple-m1")
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# NEON/SME kernels on Apple Silicon; elsewhere the portable C backends, plus CUDA when a CUDA
+# compiler is found (KITE_CUDA=OFF to skip it).
+if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+  set(KITE_NEON ON)
+endif()
+option(KITE_CUDA "Build the CUDA backend if a CUDA compiler is available" ON)
+
+if(KITE_NEON)
+  enable_language(ASM)
+  set(CMAKE_C_FLAGS_RELEASE "-O3 -mcpu=apple-m1")
+else()
+  set(CMAKE_C_FLAGS_RELEASE "-O3")
+endif()
 
 find_path(GMP_INCLUDE gmp.h HINTS /opt/homebrew/opt/gmp/include)
 find_library(GMP_LIB gmp HINTS /opt/homebrew/opt/gmp/lib)
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(ASM_DIR ${CMAKE_BINARY_DIR}/asm)
-set(GEN_ASM ${ASM_DIR}/fft_stages.S ${ASM_DIR}/norm.S ${ASM_DIR}/pass2.S ${ASM_DIR}/sme.S)
-add_custom_command(
-  OUTPUT ${GEN_ASM}
-  COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/gen/gen_kernels.py ${ASM_DIR}
-  DEPENDS ${CMAKE_SOURCE_DIR}/gen/gen_kernels.py
-  COMMENT "Generating NEON kernels")
-
-add_library(kitelib STATIC
-  ${GEN_ASM}
+set(KITE_SOURCES
   src/ctx.c
   src/ref_fft.c
   src/fast2p.c
-  src/neon.c
   src/prp.c
   src/threads.c
   src/md5.c
   src/prstproof.c
   src/llr.c
 )
+
+if(KITE_NEON)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(ASM_DIR ${CMAKE_BINARY_DIR}/asm)
+  set(GEN_ASM ${ASM_DIR}/fft_stages.S ${ASM_DIR}/norm.S ${ASM_DIR}/pass2.S ${ASM_DIR}/sme.S)
+  add_custom_command(
+    OUTPUT ${GEN_ASM}
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/gen/gen_kernels.py ${ASM_DIR}
+    DEPENDS ${CMAKE_SOURCE_DIR}/gen/gen_kernels.py
+    COMMENT "Generating NEON kernels")
+  list(APPEND KITE_SOURCES ${GEN_ASM} src/neon.c)
+else()
+  find_package(Python3 COMPONENTS Interpreter)
+endif()
+
+if(KITE_CUDA AND NOT KITE_NEON)
+  include(CheckLanguage)
+  check_language(CUDA)
+  if(CMAKE_CUDA_COMPILER)
+    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+      set(CMAKE_CUDA_ARCHITECTURES native)
+    endif()
+    enable_language(CUDA)
+    set(CMAKE_CUDA_STANDARD 17)
+    find_package(CUDAToolkit REQUIRED)
+    list(APPEND KITE_SOURCES src/cuda.cu)
+    set(KITE_HAVE_CUDA ON)
+  endif()
+endif()
+
+add_library(kitelib STATIC ${KITE_SOURCES})
 target_include_directories(kitelib PUBLIC include PRIVATE src)
 set_target_properties(kitelib PROPERTIES OUTPUT_NAME kite)
+find_package(Threads REQUIRED)
+target_link_libraries(kitelib PUBLIC Threads::Threads m)
+if(KITE_NEON)
+  target_compile_definitions(kitelib PUBLIC KITE_HAVE_NEON)
+endif()
+if(KITE_HAVE_CUDA)
+  target_compile_definitions(kitelib PUBLIC KITE_HAVE_CUDA)
+  target_link_libraries(kitelib PUBLIC CUDA::cudart_static)
+  message(STATUS "kite: CUDA backend enabled (architectures ${CMAKE_CUDA_ARCHITECTURES})")
+endif()
 
 add_executable(gmp_ref tools/gmp_ref.c)
 target_include_directories(gmp_ref PRIVATE ${GMP_INCLUDE})
@@ -48,10 +91,12 @@ target_link_libraries(test_gmp kitelib ${GMP_LIB})
 enable_testing()
 add_test(NAME gmp_ref_backend COMMAND test_gmp ref)
 add_test(NAME gmp_c2p_backend COMMAND test_gmp c2p)
-add_test(NAME gmp_neon_backend COMMAND test_gmp neon)
-add_test(NAME gmp_neon_threads COMMAND test_gmp neon 40 4)
-add_test(NAME gmp_sme_backend COMMAND test_gmp sme 40)
-add_test(NAME gmp_sme_threads COMMAND test_gmp sme 30 3)
+if(KITE_NEON)
+  add_test(NAME gmp_neon_backend COMMAND test_gmp neon)
+  add_test(NAME gmp_neon_threads COMMAND test_gmp neon 40 4)
+  add_test(NAME gmp_sme_backend COMMAND test_gmp sme 40)
+  add_test(NAME gmp_sme_threads COMMAND test_gmp sme 30 3)
+endif()
 
 add_executable(sweep_err tools/sweep_err.c)
 target_link_libraries(sweep_err kitelib)
@@ -63,10 +108,12 @@ add_executable(kite-prst tools/kite_prst.c)
 target_include_directories(kite-prst PRIVATE src)
 target_link_libraries(kite-prst kitelib)
 
-add_executable(test_stages tests/test_stages.c)
-target_include_directories(test_stages PRIVATE src)
-target_link_libraries(test_stages kitelib)
-add_test(NAME asm_stages COMMAND test_stages)
+if(KITE_NEON)
+  add_executable(test_stages tests/test_stages.c)
+  target_include_directories(test_stages PRIVATE src)
+  target_link_libraries(test_stages kitelib)
+  add_test(NAME asm_stages COMMAND test_stages)
+endif()
 add_test(NAME known_residues COMMAND ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 100000)
 add_test(NAME known_residues_threads COMMAND ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 100000 --threads 2)
 add_test(NAME known_residues_long COMMAND ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 1000000)
@@ -102,13 +149,27 @@ add_test(NAME tail_fault COMMAND $<TARGET_FILE:kite> prp 1203 90001 --fault 9000
 add_test(NAME gerbicz_repeat_longer_fft COMMAND $<TARGET_FILE:kite> prp 5551 582247 --fft 40960 --expect 4C530CA729B28C65)
 set_tests_properties(gerbicz_repeat_longer_fft PROPERTIES LABELS long)
 
-add_executable(kbench tools/kbench.c)
-target_include_directories(kbench PRIVATE src)
-target_link_libraries(kbench kitelib)
+if(KITE_NEON)
+  add_executable(kbench tools/kbench.c)
+  target_include_directories(kbench PRIVATE src)
+  target_link_libraries(kbench kitelib)
+endif()
 
 add_executable(xcheck tools/xcheck.c)
 target_link_libraries(xcheck kitelib)
 
-add_executable(kloop tools/kloop.c)
-target_include_directories(kloop PRIVATE src)
-target_link_libraries(kloop kitelib)
+if(KITE_NEON)
+  add_executable(kloop tools/kloop.c)
+  target_include_directories(kloop PRIVATE src)
+  target_link_libraries(kloop kitelib)
+endif()
+
+# CUDA backend: GMP comparison, known residues, and the Gerbicz recovery path
+if(KITE_HAVE_CUDA)
+  add_test(NAME gmp_cuda_backend COMMAND test_gmp cuda)
+  add_test(NAME known_residues_cuda COMMAND ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 1000000 --backend cuda)
+  add_test(NAME gerbicz_fault_cuda COMMAND $<TARGET_FILE:kite> prp 1203 90001 --backend cuda --fault 50000 --expect 4BE9F1953E350085)
+  add_test(NAME tail_fault_cuda COMMAND $<TARGET_FILE:kite> prp 1203 90001 --backend cuda --fault 90001 --expect 4BE9F1953E350085)
+  add_test(NAME llr_prime_3_26459_cuda COMMAND $<TARGET_FILE:kite> llr 3 26459 --backend cuda --expect prime)
+  add_test(NAME llr_composite_9357_20000_cuda COMMAND $<TARGET_FILE:kite> llr 9357 20000 --backend cuda --expect DC52061161A0DE1C)
+endif()

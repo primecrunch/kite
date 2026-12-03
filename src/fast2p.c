@@ -59,7 +59,7 @@ static void dft_p(uint32_t p, double *xr, double *xi, int inv) {
         double sr = 0, si = 0;
         for (uint32_t u = 0; u < p; u++) {
             double a = 2.0 * ((u * t) % p) / p;
-            double cr = __cospi(a), ci = inv ? __sinpi(a) : -__sinpi(a);
+            double cr = kite_cospi(a), ci = inv ? kite_sinpi(a) : -kite_sinpi(a);
             sr += xr[u] * cr - xi[u] * ci;
             si += xr[u] * ci + xi[u] * cr;
         }
@@ -105,8 +105,8 @@ static int plan_init(plan *pl, uint32_t n) {
         for (uint32_t t = 0; t < p; t++) {
             for (uint32_t j = 0; j < s; j++) {
                 double a = 2.0 * (double)((uint64_t)t * j % sz) / sz;
-                pl->twr[off + t * s + j] = __cospi(a);
-                pl->twi[off + t * s + j] = -__sinpi(a);
+                pl->twr[off + t * s + j] = kite_cospi(a);
+                pl->twi[off + t * s + j] = -kite_sinpi(a);
             }
         }
         off += sz;
@@ -258,8 +258,8 @@ static int f2_init(kite_ctx *ctx) {
         uint32_t kr = st->pr.rev[p];
         for (uint32_t c = 0; c < C; c++) {
             double a = 2.0 * (double)((uint64_t)c * kr % H) / H;
-            st->t4r[(size_t)p * C + c] = __cospi(a);
-            st->t4i[(size_t)p * C + c] = -__sinpi(a);
+            st->t4r[(size_t)p * C + c] = kite_cospi(a);
+            st->t4i[(size_t)p * C + c] = -kite_sinpi(a);
         }
     }
     st->rsr = malloc(R * sizeof(double));
@@ -268,16 +268,16 @@ static int f2_init(kite_ctx *ctx) {
     for (uint32_t p = 0; p < R; p++) {
         uint32_t kr = st->pr.rev[p];
         double a = 2.0 * kr / H;
-        st->rsr[p] = __cospi(a);
-        st->rsi[p] = -__sinpi(a);
+        st->rsr[p] = kite_cospi(a);
+        st->rsi[p] = -kite_sinpi(a);
         st->partner[p] = st->pr.pos[(R - kr) % R];
     }
     st->csr = malloc(C * sizeof(double));
     st->csi = malloc(C * sizeof(double));
     for (uint32_t q = 0; q < C; q++) {
         double a = 2.0 * st->pc.rev[q] / C;
-        st->csr[q] = __cospi(a);
-        st->csi[q] = -__sinpi(a);
+        st->csr[q] = kite_cospi(a);
+        st->csi[q] = -kite_sinpi(a);
     }
     st->sre = kite_alloc((size_t)R * G * sizeof(double));
     st->sim = kite_alloc((size_t)R * G * sizeof(double));

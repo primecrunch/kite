@@ -58,7 +58,7 @@ static int ref_init(kite_ctx *ctx) {
     if (!st->tw || !st->a || !st->b) return -1;
     for (uint32_t j = 0; j < L; j++) {
         double x = 2.0 * j / L;
-        st->tw[j] = __cospi(x) - I * __sinpi(x);
+        st->tw[j] = kite_cospi(x) - I * kite_sinpi(x);
     }
     ctx->num_doubles = L;
     return 0;

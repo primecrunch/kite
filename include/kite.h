@@ -23,6 +23,7 @@ typedef enum {
     KITE_BACKEND_NEON = 2,  // AArch64 NEON assembly
     KITE_BACKEND_SME = 3,   // M4+ SME/SME2 assembly
     KITE_BACKEND_C2P = 4,   // two-pass layout in portable C (structure reference)
+    KITE_BACKEND_CUDA = 5,  // NVIDIA GPU, integer NTT (builds with CUDA only)
 } kite_backend;
 
 typedef struct {
@@ -45,6 +46,16 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o);
 void kite_ctx_free(kite_ctx *ctx);
 uint32_t kite_fft_len(const kite_ctx *ctx);
 const char *kite_backend_name(const kite_ctx *ctx);
+// GPU: the number of tests of this size to run at once for the most throughput, measured the
+// first time on this GPU (a few seconds) and cached in ~/.kite/cuda_tests.txt. 1 without CUDA.
+// The measurements are only right with nothing else running on the GPU.
+int kite_gpu_tests(uint64_t k, uint64_t n);
+// GPU: what kite_gpu_tests returns when it has nothing to measure for this size, else 0. Takes
+// no GPU time, so a caller can make room on the GPU before asking. 1 without CUDA.
+int kite_gpu_tests_known(uint64_t k, uint64_t n);
+// GPU: a short description of the device a CUDA context runs on, e.g. "NVIDIA GeForce RTX
+// 5070", or NULL for other backends.
+const char *kite_gpu_name(const kite_ctx *ctx);
 
 kite_num *kite_num_new(kite_ctx *ctx);
 void kite_num_free(kite_ctx *ctx, kite_num *x);
@@ -114,6 +125,10 @@ typedef struct {
     uint32_t npoints;
     int (*on_point)(void *arg, uint32_t index, uint64_t iter, const uint64_t *limbs);
     void *point_arg;
+    // Optional: called before each checkpoint is written, verified or not, so a caller that
+    // stores points in the background can make every point the checkpoint covers durable first
+    // (a resumed test does not report them again). Non-zero stops the test, as for on_point.
+    int (*points_sync)(void *arg);
     // When *abort_flag becomes non-zero the test writes a checkpoint at the last verified
     // state and returns KITE_PRP_ABORTED.
     volatile int *abort_flag;

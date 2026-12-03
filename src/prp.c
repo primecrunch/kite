@@ -529,7 +529,8 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
         int failed = 0, round_fail = 0;
         pending_clear(&pend);
         if (o.abort_flag && *o.abort_flag) {
-            if (o.checkpoint) ckpt_write(o.checkpoint, k, n, base, vi, kite_fft_len(s.ctx), vx, vd, nl);
+            if (o.checkpoint && !(o.points_sync && o.points_sync(o.point_arg)))
+                ckpt_write(o.checkpoint, k, n, base, vi, kite_fft_len(s.ctx), vx, vd, nl);
             rc = KITE_PRP_ABORTED;
             goto out;
         }
@@ -627,11 +628,13 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
             }
             if (o.progress) o.progress(o.progress_arg, i, n, kite_max_roundoff(s.ctx));
             // Unverified state every u_secs, for a test killed without the chance to stop. It
-            // costs a file write, not B squarings. Points so far are reported first, so a resume
-            // from it has them: a kill between the two leaves the older file, and the points are
+            // costs a file write, not B squarings. Points so far are reported first, and stored
+            // (points_sync, for a caller that writes them in the background), so a resume from
+            // it has them: a kill between the two leaves the older file, and the points are
             // redone from there. A failed check redoes them and reports them again.
             if (o.checkpoint_unverified && now() - last_u > u_secs && i < check_at) {
-                if (pend.count && pending_flush(&pend, &o)) {
+                if ((pend.count && pending_flush(&pend, &o)) ||
+                    (o.points_sync && o.points_sync(o.point_arg))) {
                     rc = KITE_PRP_POINT_FAILED;
                     goto out;
                 }
@@ -701,6 +704,10 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
             goto out;
         }
         if (o.checkpoint && (now() - last_ck > ck_secs || vi == full || stopping)) {
+            if (o.points_sync && o.points_sync(o.point_arg)) {
+                rc = KITE_PRP_POINT_FAILED;
+                goto out;
+            }
             ckpt_write(o.checkpoint, k, n, base, vi, kite_fft_len(s.ctx), vx, vd, nl);
             last_ck = now();
         }

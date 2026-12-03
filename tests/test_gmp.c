@@ -58,6 +58,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "ref")) o.backend = KITE_BACKEND_REF;
     if (argc > 1 && !strcmp(argv[1], "neon")) o.backend = KITE_BACKEND_NEON;
     if (argc > 1 && !strcmp(argv[1], "sme")) o.backend = KITE_BACKEND_SME;
+    if (argc > 1 && !strcmp(argv[1], "cuda")) o.backend = KITE_BACKEND_CUDA;
     if (argc > 1 && !strcmp(argv[1], "c2p")) o.backend = KITE_BACKEND_C2P;
     int trials = argc > 2 ? atoi(argv[2]) : 40;
     if (argc > 3) o.threads = (uint32_t)atoi(argv[3]);

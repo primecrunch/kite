@@ -27,6 +27,7 @@ typedef struct kite_backend_ops kite_backend_ops;
 
 struct kite_num {
     double *d;  // backend-defined layout, ctx->num_doubles doubles
+    void *g;    // backends that keep numbers elsewhere (a GPU): their own storage, d unused
 };
 
 struct kite_ctx {
@@ -72,12 +73,26 @@ struct kite_backend_ops {
     void (*square)(kite_ctx *ctx, kite_num *x);
     void (*mul)(kite_ctx *ctx, kite_num *x, const kite_num *y);
     void (*mul_small)(kite_ctx *ctx, kite_num *x, int64_t m);
+    // Optional, for backends whose numbers are not ctx->num_doubles host doubles (x->g):
+    // when num_init is set, all five are, and kite_num_new/free/copy/add/sub use them.
+    int (*num_init)(kite_ctx *ctx, kite_num *x);
+    void (*num_release)(kite_ctx *ctx, kite_num *x);
+    void (*copy)(kite_ctx *ctx, kite_num *dst, const kite_num *src);
+    void (*add)(kite_ctx *ctx, kite_num *x, const kite_num *y);
+    void (*sub)(kite_ctx *ctx, kite_num *x, const kite_num *y);
+    // Optional: the stored value V in [0, N) as ctx->nlimbs limbs, and back, for backends that
+    // can convert faster than through to_digits/from_digits (which use ctx's FFT layout).
+    void (*get_value)(kite_ctx *ctx, const kite_num *x, uint64_t *v);
+    void (*set_value)(kite_ctx *ctx, kite_num *x, const uint64_t *v);
 };
 
 extern const kite_backend_ops kite_ref_ops;
 extern const kite_backend_ops kite_f2_ops;
 extern const kite_backend_ops kite_neon_ops;
 extern const kite_backend_ops kite_sme_ops;
+#ifdef KITE_HAVE_CUDA
+extern const kite_backend_ops kite_cuda_ops;
+#endif
 
 // Carry-propagate integer digits (any magnitude < 2^62) into balanced form,
 // wrapping the top carry into digit 0.
@@ -106,6 +121,27 @@ bool kite_fft_len_ok(uint32_t L);
 // 8): writes s records of kite_tan_nscal(p) doubles; returns 0, or -1 for other p.
 int kite_tan_table(uint32_t p, uint32_t s, double *out);
 uint32_t kite_tan_nscal(uint32_t p);
+
+// Multi-limb helpers (src/ctx.c), little-endian 64-bit limbs.
+void kite_limbs_add_bits(uint64_t *a, size_t na, uint64_t pos, uint64_t v);  // a += v << pos
+int kite_limbs_cmp(const uint64_t *a, const uint64_t *b, size_t n);
+void kite_limbs_sub(uint64_t *a, const uint64_t *b, size_t n);               // a -= b
+uint64_t kite_limbs_get_bits(const uint64_t *a, size_t na, uint64_t pos, unsigned cnt);
+// a (na limbs, a >> n < 2^120) reduced into [0, N) using k*2^n == 1 (mod N)
+void kite_reduce_mod_N(const kite_ctx *ctx, uint64_t *a, size_t na);
+// Stored value V (limbs, in [0, N)) -> balanced digits in ctx's layout, and back
+// (V = sum dig[j] 2^{s_j} mod N, into [0, N)); used by kite_set_limbs/kite_get_limbs.
+void kite_value_to_digits(const kite_ctx *ctx, const uint64_t *v, int64_t *dig);
+void kite_digits_to_value(const kite_ctx *ctx, const int64_t *dig, uint64_t *v);
+
+#ifdef __APPLE__
+#define kite_cospi __cospi
+#define kite_sinpi __sinpi
+#else
+// cos(pi x) and sin(pi x), reduced to |x| <= 1/4 so the common angles stay exact.
+double kite_cospi(double x);
+double kite_sinpi(double x);
+#endif
 
 void *kite_alloc(size_t bytes);
 void kite_free_aligned(void *p);

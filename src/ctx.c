@@ -14,6 +14,31 @@ void *kite_alloc(size_t bytes) {
 
 void kite_free_aligned(void *p) { free(p); }
 
+#ifndef __APPLE__
+// x = q/2 + r, |r| <= 1/4: rotate by q quarter turns
+static void sincospi(double x, double *s, double *c) {
+    double q = nearbyint(2 * x), r = x - q / 2;
+    double sr = sin(M_PI * r), cr = cos(M_PI * r);
+    if (r == 0) sr = 0, cr = 1;
+    switch ((int64_t)q & 3) {
+    case 0: *s = sr, *c = cr; break;
+    case 1: *s = cr, *c = -sr; break;
+    case 2: *s = -sr, *c = -cr; break;
+    default: *s = -cr, *c = sr; break;
+    }
+}
+double kite_cospi(double x) {
+    double s, c;
+    sincospi(x, &s, &c);
+    return c;
+}
+double kite_sinpi(double x) {
+    double s, c;
+    sincospi(x, &s, &c);
+    return s;
+}
+#endif
+
 bool kite_fft_len_ok(uint32_t L) {
     if (L < 16 || (L & 1)) return false;
     while (L % 2 == 0) L /= 2;
@@ -329,6 +354,7 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
     case KITE_BACKEND_REF:
         ctx->ops = &kite_ref_ops;
         break;
+#ifdef KITE_HAVE_NEON
     case KITE_BACKEND_AUTO:
     case KITE_BACKEND_NEON:
         ctx->ops = &kite_neon_ops;
@@ -336,9 +362,17 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
     case KITE_BACKEND_SME:
         ctx->ops = &kite_sme_ops;
         break;
+#else
+    case KITE_BACKEND_AUTO:
+#endif
     case KITE_BACKEND_C2P:
         ctx->ops = &kite_f2_ops;
         break;
+#ifdef KITE_HAVE_CUDA
+    case KITE_BACKEND_CUDA:
+        ctx->ops = &kite_cuda_ops;
+        break;
+#endif
     default:
         goto fail;
     }
@@ -368,6 +402,37 @@ void kite_ctx_free(kite_ctx *ctx) {
 
 uint32_t kite_fft_len(const kite_ctx *ctx) { return ctx->L; }
 const char *kite_backend_name(const kite_ctx *ctx) { return ctx->ops->name; }
+
+#ifdef KITE_HAVE_CUDA
+int kite_cuda_best_tests(uint64_t k, uint64_t n);
+int kite_cuda_known_tests(uint64_t k, uint64_t n);
+const char *kite_cuda_device_name(void);
+#endif
+int kite_gpu_tests(uint64_t k, uint64_t n) {
+#ifdef KITE_HAVE_CUDA
+    return kite_cuda_best_tests(k, n);
+#else
+    (void)k;
+    (void)n;
+    return 1;
+#endif
+}
+int kite_gpu_tests_known(uint64_t k, uint64_t n) {
+#ifdef KITE_HAVE_CUDA
+    return kite_cuda_known_tests(k, n);
+#else
+    (void)k;
+    (void)n;
+    return 1;
+#endif
+}
+const char *kite_gpu_name(const kite_ctx *ctx) {
+#ifdef KITE_HAVE_CUDA
+    if (ctx->ops == &kite_cuda_ops) return kite_cuda_device_name();
+#endif
+    (void)ctx;
+    return NULL;
+}
 double kite_max_roundoff(const kite_ctx *ctx) { return ctx->maxerr; }
 void kite_reset_roundoff(kite_ctx *ctx) { ctx->maxerr = 0; }
 void kite_set_roundoff_check(kite_ctx *ctx, uint32_t every) { ctx->err_every = every ? every : 1; }
@@ -376,8 +441,15 @@ uint32_t kite_sum_errors(const kite_ctx *ctx) { return ctx->sum_errors; }
 size_t kite_limbs(const kite_ctx *ctx) { return ctx->nlimbs; }
 
 kite_num *kite_num_new(kite_ctx *ctx) {
-    kite_num *x = malloc(sizeof *x);
+    kite_num *x = calloc(1, sizeof *x);
     if (!x) return NULL;
+    if (ctx->ops->num_init) {
+        if (ctx->ops->num_init(ctx, x)) {
+            free(x);
+            return NULL;
+        }
+        return x;
+    }
     x->d = kite_alloc(ctx->num_doubles * sizeof(double));
     if (!x->d) {
         free(x);
@@ -387,14 +459,18 @@ kite_num *kite_num_new(kite_ctx *ctx) {
 }
 
 void kite_num_free(kite_ctx *ctx, kite_num *x) {
-    (void)ctx;
     if (!x) return;
+    if (ctx->ops->num_release) ctx->ops->num_release(ctx, x);
     kite_free_aligned(x->d);
     free(x);
 }
 
 void kite_copy(kite_ctx *ctx, kite_num *dst, const kite_num *src) {
     kite_sum_forget(ctx, dst);
+    if (ctx->ops->copy) {
+        ctx->ops->copy(ctx, dst, src);
+        return;
+    }
     memcpy(dst->d, src->d, ctx->num_doubles * sizeof(double));
 }
 
@@ -416,11 +492,19 @@ void kite_mul_small(kite_ctx *ctx, kite_num *x, int64_t m) {
 // Every backend stores weighted digits put through linear FFT stages, so the arrays add.
 void kite_add(kite_ctx *ctx, kite_num *x, const kite_num *y) {
     kite_sum_forget(ctx, x);
+    if (ctx->ops->add) {
+        ctx->ops->add(ctx, x, y);
+        return;
+    }
     for (size_t i = 0; i < ctx->num_doubles; i++) x->d[i] += y->d[i];
 }
 
 void kite_sub(kite_ctx *ctx, kite_num *x, const kite_num *y) {
     kite_sum_forget(ctx, x);
+    if (ctx->ops->sub) {
+        ctx->ops->sub(ctx, x, y);
+        return;
+    }
     for (size_t i = 0; i < ctx->num_doubles; i++) x->d[i] -= y->d[i];
 }
 
@@ -490,7 +574,7 @@ void kite_carry_digits(const kite_ctx *ctx, int64_t *dig) {
 
 // ---- conversion between digits and full integers -------------------------
 
-static void limbs_add_bits(uint64_t *a, size_t na, uint64_t pos, uint64_t v) {
+void kite_limbs_add_bits(uint64_t *a, size_t na, uint64_t pos, uint64_t v) {
     // a += v << pos, v < 2^64
     size_t w = pos / 64;
     unsigned sh = pos % 64;
@@ -506,14 +590,14 @@ static void limbs_add_bits(uint64_t *a, size_t na, uint64_t pos, uint64_t v) {
     }
 }
 
-static int limbs_cmp(const uint64_t *a, const uint64_t *b, size_t n) {
+int kite_limbs_cmp(const uint64_t *a, const uint64_t *b, size_t n) {
     for (size_t i = n; i-- > 0;) {
         if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
     }
     return 0;
 }
 
-static void limbs_sub(uint64_t *a, const uint64_t *b, size_t n) {
+void kite_limbs_sub(uint64_t *a, const uint64_t *b, size_t n) {
     uint64_t borrow = 0;
     for (size_t i = 0; i < n; i++) {
         unsigned __int128 d = (unsigned __int128)a[i] - b[i] - borrow;
@@ -523,7 +607,7 @@ static void limbs_sub(uint64_t *a, const uint64_t *b, size_t n) {
 }
 
 // Bits [pos, pos+cnt) of a, cnt <= 64.
-static uint64_t limbs_get_bits(const uint64_t *a, size_t na, uint64_t pos, unsigned cnt) {
+uint64_t kite_limbs_get_bits(const uint64_t *a, size_t na, uint64_t pos, unsigned cnt) {
     size_t w = pos / 64;
     unsigned sh = pos % 64;
     if (w >= na) return 0;
@@ -535,7 +619,7 @@ static uint64_t limbs_get_bits(const uint64_t *a, size_t na, uint64_t pos, unsig
 
 // a = (a mod 2^n) + q + r*2^n where a>>n = q*k + r; then reduce below N.
 // Requires a>>n < 2^120; uses k*2^n == 1 (mod N).
-static void reduce_mod_N(const kite_ctx *ctx, uint64_t *a, size_t na) {
+void kite_reduce_mod_N(const kite_ctx *ctx, uint64_t *a, size_t na) {
     uint64_t n = ctx->n, k = ctx->k;
     for (int pass = 0; pass < 4; pass++) {
         size_t w = n / 64;
@@ -549,42 +633,40 @@ static void reduce_mod_N(const kite_ctx *ctx, uint64_t *a, size_t na) {
         for (size_t i = w + 1; i < na; i++) a[i] = 0;
         unsigned __int128 q = h / k;
         uint64_t r = (uint64_t)(h % k);
-        limbs_add_bits(a, na, n, r);
-        limbs_add_bits(a, na, 0, (uint64_t)q);
-        if (q >> 64) limbs_add_bits(a, na, 64, (uint64_t)(q >> 64));
+        kite_limbs_add_bits(a, na, n, r);
+        kite_limbs_add_bits(a, na, 0, (uint64_t)q);
+        if (q >> 64) kite_limbs_add_bits(a, na, 64, (uint64_t)(q >> 64));
     }
-    while (limbs_cmp(a, ctx->Nlimbs, ctx->nlimbs) >= 0) limbs_sub(a, ctx->Nlimbs, ctx->nlimbs);
+    while (kite_limbs_cmp(a, ctx->Nlimbs, ctx->nlimbs) >= 0) kite_limbs_sub(a, ctx->Nlimbs, ctx->nlimbs);
 }
 
-// k * (sum of the positive or negative digits) mod N, into a (na limbs).
-static void signed_part_mod_N(const kite_ctx *ctx, const int64_t *dig, int sign, uint64_t *a,
-                              size_t na) {
+// mul * (sum of the positive or negative digits) mod N, into a (na limbs).
+static void signed_part_mod_N(const kite_ctx *ctx, const int64_t *dig, int sign, uint64_t mul,
+                              uint64_t *a, size_t na) {
     memset(a, 0, na * sizeof(uint64_t));
     uint64_t s = 0;
     for (uint32_t j = 0; j < ctx->L; j++) {
         int64_t d = dig[j];
-        if (sign > 0 && d > 0) limbs_add_bits(a, na, s, (uint64_t)d);
-        if (sign < 0 && d < 0) limbs_add_bits(a, na, s, (uint64_t)-d);
+        if (sign > 0 && d > 0) kite_limbs_add_bits(a, na, s, (uint64_t)d);
+        if (sign < 0 && d < 0) kite_limbs_add_bits(a, na, s, (uint64_t)-d);
         s += ctx->bits[j];
     }
     unsigned __int128 c = 0;
     for (size_t i = 0; i < na; i++) {
-        c += (unsigned __int128)a[i] * ctx->k;
+        c += (unsigned __int128)a[i] * mul;
         a[i] = (uint64_t)c;
         c >>= 64;
     }
-    reduce_mod_N(ctx, a, na);
+    kite_reduce_mod_N(ctx, a, na);
 }
 
-void kite_get_limbs(kite_ctx *ctx, const kite_num *x, uint64_t *limbs) {
-    int64_t *dig = ctx->tmpdig;
-    ctx->ops->to_digits(ctx, x, dig);
+// mul * (sum dig[j] 2^{s_j}) mod N, into out (ctx->nlimbs limbs, in [0, N)).
+static void digits_mod_N(const kite_ctx *ctx, const int64_t *dig, uint64_t mul, uint64_t *out) {
     size_t na = (ctx->sL + 64) / 64 + 2;
     uint64_t *p = calloc(na, sizeof(uint64_t)), *m = calloc(na, sizeof(uint64_t));
-    // stored V = x/k, so x = k*V
-    signed_part_mod_N(ctx, dig, 1, p, na);
-    signed_part_mod_N(ctx, dig, -1, m, na);
-    if (limbs_cmp(p, m, ctx->nlimbs) < 0) {
+    signed_part_mod_N(ctx, dig, 1, mul, p, na);
+    signed_part_mod_N(ctx, dig, -1, mul, m, na);
+    if (kite_limbs_cmp(p, m, ctx->nlimbs) < 0) {
         uint64_t carry = 0;  // p += N
         for (size_t i = 0; i < ctx->nlimbs; i++) {
             unsigned __int128 t = (unsigned __int128)p[i] + ctx->Nlimbs[i] + carry;
@@ -592,10 +674,46 @@ void kite_get_limbs(kite_ctx *ctx, const kite_num *x, uint64_t *limbs) {
             carry = (uint64_t)(t >> 64);
         }
     }
-    limbs_sub(p, m, ctx->nlimbs);
-    memcpy(limbs, p, ctx->nlimbs * sizeof(uint64_t));
+    kite_limbs_sub(p, m, ctx->nlimbs);
+    memcpy(out, p, ctx->nlimbs * sizeof(uint64_t));
     free(p);
     free(m);
+}
+
+void kite_digits_to_value(const kite_ctx *ctx, const int64_t *dig, uint64_t *v) {
+    digits_mod_N(ctx, dig, 1, v);
+}
+
+void kite_value_to_digits(const kite_ctx *ctx, const uint64_t *v, int64_t *dig) {
+    size_t nl = ctx->nlimbs;
+    uint64_t s = 0;
+    for (uint32_t j = 0; j + 1 < ctx->L; j++) {
+        dig[j] = (int64_t)kite_limbs_get_bits(v, nl, s, ctx->bits[j]);
+        s += ctx->bits[j];
+    }
+    dig[ctx->L - 1] = (int64_t)kite_limbs_get_bits(v, nl, s, 64);  // < 2^{s_L - s_{L-1}}
+    kite_carry_digits(ctx, dig);
+}
+
+void kite_get_limbs(kite_ctx *ctx, const kite_num *x, uint64_t *limbs) {
+    if (!ctx->ops->get_value) {
+        int64_t *dig = ctx->tmpdig;
+        ctx->ops->to_digits(ctx, x, dig);
+        digits_mod_N(ctx, dig, ctx->k, limbs);  // stored V = x/k, so x = k*V
+        return;
+    }
+    size_t na = ctx->nlimbs + 2;
+    uint64_t *a = calloc(na, sizeof(uint64_t));
+    ctx->ops->get_value(ctx, x, a);
+    unsigned __int128 c = 0;  // x = k*V
+    for (size_t i = 0; i < na; i++) {
+        c += (unsigned __int128)a[i] * ctx->k;
+        a[i] = (uint64_t)c;
+        c >>= 64;
+    }
+    kite_reduce_mod_N(ctx, a, na);
+    memcpy(limbs, a, ctx->nlimbs * sizeof(uint64_t));
+    free(a);
 }
 
 void kite_set_limbs(kite_ctx *ctx, kite_num *x, const uint64_t *limbs) {
@@ -610,20 +728,18 @@ void kite_set_limbs(kite_ctx *ctx, kite_num *x, const uint64_t *limbs) {
         a[i] = (uint64_t)(r / ctx->k);
         r %= ctx->k;
     }
-    limbs_add_bits(a, nl, ctx->n, (uint64_t)r);
-    if (limbs_cmp(a, ctx->Nlimbs, ctx->nlimbs) >= 0 && !a[nl - 1]) {
-        limbs_sub(a, ctx->Nlimbs, ctx->nlimbs);
+    kite_limbs_add_bits(a, nl, ctx->n, (uint64_t)r);
+    if (kite_limbs_cmp(a, ctx->Nlimbs, ctx->nlimbs) >= 0 && !a[nl - 1]) {
+        kite_limbs_sub(a, ctx->Nlimbs, ctx->nlimbs);
     }
-    int64_t *dig = ctx->tmpdig;
-    uint64_t s = 0;
-    for (uint32_t j = 0; j + 1 < ctx->L; j++) {
-        dig[j] = (int64_t)limbs_get_bits(a, nl, s, ctx->bits[j]);
-        s += ctx->bits[j];
+    if (ctx->ops->set_value) {
+        ctx->ops->set_value(ctx, x, a);
+    } else {
+        int64_t *dig = ctx->tmpdig;
+        kite_value_to_digits(ctx, a, dig);
+        ctx->ops->from_digits(ctx, x, dig);
     }
-    dig[ctx->L - 1] = (int64_t)limbs_get_bits(a, nl, s, 64);  // < 2^{s_L - s_{L-1}}
     free(a);
-    kite_carry_digits(ctx, dig);
-    ctx->ops->from_digits(ctx, x, dig);
 }
 
 void kite_set_u64(kite_ctx *ctx, kite_num *x, uint64_t v) {

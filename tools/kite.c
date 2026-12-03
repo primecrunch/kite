@@ -6,13 +6,15 @@
 //   kite time K N [--iters N]
 //   kite throughput K N [--configs 10x1,5x2,...] [--secs S]
 //   kite tune LMIN LMAX [--out FILE] [--load N [--secs S]]
-// Common options: --backend ref|c2p|neon  --fft L  --threads T
+// Common options: --backend ref|c2p|neon|cuda  --fft L  --threads T
 //
 // `prp` runs the library driver (Gerbicz-checked) and prints RES64, the low 64
 // bits of base^(N-1) mod N in hex; with --expect it exits non-zero on mismatch.
 #include <inttypes.h>
 #include <pthread.h>
+#ifdef __APPLE__
 #include <pthread/qos.h>
+#endif
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +34,7 @@ static kite_backend parse_backend(const char *s) {
     if (!strcmp(s, "c2p")) return KITE_BACKEND_C2P;
     if (!strcmp(s, "neon")) return KITE_BACKEND_NEON;
     if (!strcmp(s, "sme")) return KITE_BACKEND_SME;
+    if (!strcmp(s, "cuda")) return KITE_BACKEND_CUDA;
     return KITE_BACKEND_AUTO;
 }
 
@@ -64,7 +67,9 @@ typedef struct {
 
 static void *tp_worker(void *a) {
     tp_arg *t = a;
+#ifdef __APPLE__
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     kite_ctx *ctx = kite_ctx_new(t->k, t->n, -1, &t->o);
     kite_num *x = kite_num_new(ctx);
     kite_set_u64(ctx, x, 3);
@@ -120,7 +125,7 @@ static void usage(const char *p) {
             "       %s time K N [--iters N]\n"
             "       %s throughput K N [--configs 10x1,5x2,...] [--secs S]\n"
             "       %s tune LMIN LMAX [--out FILE]\n"
-            "options: --backend ref|c2p|neon --fft L --threads T\n"
+            "options: --backend ref|c2p|neon|cuda --fft L --threads T\n"
             "         --order 0..3 (FFT stage order, default from the tuning file)\n",
             p, p, p, p, p);
 }

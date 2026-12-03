@@ -5,3 +5,4 @@ build/
 docs/primecrunch-openapi.yaml
 .cache/
 tests/__pycache__/
+build-linux-cuda/
