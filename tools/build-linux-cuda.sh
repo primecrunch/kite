@@ -6,16 +6,33 @@
 # ones (PTX only compiles for a GPU at least as new as sm_120). The CUDA runtime and the C/C++
 # runtimes are linked statically; the NVIDIA driver supplies libcuda at run time. Output:
 # build-linux-cuda/kite-prst.
-# Runs on an Apple Silicon Mac too (Docker emulates x86-64), just slower.
+#
+# It then checks the binary, since no GPU is needed to: it asks the system for nothing beyond libc
+# and libm, needs no glibc newer than Ubuntu 22.04's, and carries code for every GPU listed.
+# Used by CI and the release workflow; runs on an Apple Silicon Mac too (Docker emulates x86-64),
+# just slower.
 set -eu
 cd "$(dirname "$0")/.."
 docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src nvidia/cuda:12.8.1-devel-ubuntu22.04 sh -c '
   set -e
   apt-get update -qq && apt-get install -y -qq cmake libgmp-dev python3 >/dev/null
+  sms="75 80 86 89 90 100 120"
+  archs=$(for s in $sms; do printf "%s-real;" $s; done)120-virtual
   cmake -S . -B build-linux-cuda -DCMAKE_BUILD_TYPE=Release -DKITE_CUDA=ON \
-    -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc \
-    -DCMAKE_CUDA_ARCHITECTURES="75-real;80-real;86-real;89-real;90-real;100-real;120-real;120-virtual" \
+    -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES="$archs" \
     -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" >/dev/null
   cmake --build build-linux-cuda -j "$(nproc)" --target kite-prst
-  strip build-linux-cuda/kite-prst'
+  b=build-linux-cuda/kite-prst
+  strip $b
+
+  needed=$(readelf -d $b | sed -n "s/.*(NEEDED).*\[\(.*\)\]/\1/p" | tr "\n" " ")
+  for lib in $needed; do
+    case $lib in libc.so.6|libm.so.6|ld-linux-x86-64.so.2) ;; *) echo "needs $lib"; exit 1 ;; esac
+  done
+  glibc=$(objdump -T $b | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -1)
+  [ "$(printf "%s\nGLIBC_2.35\n" $glibc | sort -V | tail -1)" = GLIBC_2.35 ] || { echo "needs $glibc"; exit 1; }
+  elf=$(/usr/local/cuda/bin/cuobjdump --list-elf $b)
+  for s in $sms; do echo "$elf" | grep -q "sm_$s\." || { echo "no GPU code for sm_$s"; exit 1; }; done
+  /usr/local/cuda/bin/cuobjdump --list-ptx $b | grep -q "sm_120" || { echo "no PTX"; exit 1; }
+  echo "checked: needs $needed; $glibc at most; GPU code for sm_$(echo $sms | sed "s/ /, sm_/g") and PTX"'
 ls -l build-linux-cuda/kite-prst

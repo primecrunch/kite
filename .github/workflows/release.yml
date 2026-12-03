@@ -1,8 +1,11 @@
 name: release
 
 # Push a tag vX.Y.Z (matching KITE_VERSION in include/kite.h) to build and test kite on an M1
-# runner and publish a GitHub release with:
+# runner, build the Linux GPU kite-prst, and publish a GitHub release with:
 #   kite-X.Y.Z-macos-arm64.tar.gz   kite-prst and kite, for macOS 11+ on Apple Silicon
+#   kite-X.Y.Z-linux-amd64-cuda.tar.gz
+#                                   kite-prst for Linux x86-64 with an NVIDIA GPU (glibc 2.34+,
+#                                   driver 570+), the binary the primecrunch client embeds
 #   kite-bench.sh                   the benchmark script, pinned to this release's tarball by
 #                                   version and SHA-256, so it downloads and checks it itself
 #   SHA256SUMS
@@ -17,7 +20,26 @@ permissions:
   contents: write
 
 jobs:
+  linux-cuda:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and check
+        run: tools/build-linux-cuda.sh
+      - name: Package
+        run: |
+          v=$(sed -n 's/^#define KITE_VERSION "\(.*\)"/\1/p' include/kite.h)
+          name=kite-$v-linux-amd64-cuda
+          mkdir -p dist/$name
+          cp build-linux-cuda/kite-prst dist/$name/
+          tar -C dist -czf dist/$name.tar.gz $name
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-cuda
+          path: dist/*.tar.gz
+
   release:
+    needs: linux-cuda
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -32,6 +54,10 @@ jobs:
         run: cmake -S . -B build && make -C build -j3
       - name: Test
         run: cd build && ctest -LE long --output-on-failure
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-cuda
+          path: dist
       - name: Package
         run: |
           name=kite-$VERSION-macos-arm64
@@ -41,7 +67,7 @@ jobs:
           sha=$(shasum -a 256 dist/$name.tar.gz | cut -d' ' -f1)
           sed -e "s/@KITE_RELEASE@/$VERSION/" -e "s/@KITE_SHA256@/$sha/" tools/kite-bench.sh > dist/kite-bench.sh
           grep -q '@KITE_' dist/kite-bench.sh && { echo "placeholder left in kite-bench.sh"; exit 1; }
-          (cd dist && shasum -a 256 $name.tar.gz kite-bench.sh > SHA256SUMS)
+          (cd dist && shasum -a 256 $name.tar.gz kite-$VERSION-linux-amd64-cuda.tar.gz kite-bench.sh > SHA256SUMS)
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,6 +81,9 @@ jobs:
               sh kite-bench.sh
 
           It writes a Markdown report to paste into the primecrunch forum.
+
+          kite-$VERSION-linux-amd64-cuda.tar.gz is kite-prst for Linux x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 570 or newer, glibc 2.34 or newer), run with KITE_BACKEND=cuda.
           EOF
           gh release create "$GITHUB_REF_NAME" --title "kite $VERSION" --notes-file notes.md \
-            dist/kite-$VERSION-macos-arm64.tar.gz dist/kite-bench.sh dist/SHA256SUMS
+            dist/kite-$VERSION-macos-arm64.tar.gz dist/kite-$VERSION-linux-amd64-cuda.tar.gz \
+            dist/kite-bench.sh dist/SHA256SUMS
