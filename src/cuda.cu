@@ -1996,6 +1996,14 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
 // n = 1M, 3 at 3M, 2 at 8M), measured once per kite version, GPU and transform. Other work on
 // the GPU makes every count above one look better than it is, so kite-prst's host lets the
 // tests running finish before it asks for a size not measured yet.
+//
+// The card is warmed up first (TESTS_WARM_SECS at two tests), then each count runs about
+// TESTS_SECS twice, 1 to 6 and back down, keeping the better rate of each. Up to 0.1.22 each
+// count ran once for 0.4 s with no warm-up: on orca's 5070 at n = 4.67M that measured 2 tests
+// 18% ahead of one under 0.1.21 and level with one under 0.1.22, the second run made while 24
+// CPU tests were starting. A cold card or a busy CPU in one short run decided the answer.
+#define TESTS_WARM_SECS 2.0
+#define TESTS_SECS 1.0
 extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
     int best = kite_cuda_known_tests(k, n);
     if (best > 0) return best;
@@ -2010,13 +2018,18 @@ extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
     double us = best > 0 ? 0 : time_squarings(ctx);
     kite_ctx_free(ctx);
     if (best > 0) return best;
-    uint64_t iters = (uint64_t)(400000.0 / (us > 1 ? us : 1));  // ~0.4 s per test alone
-    if (iters < 200) iters = 200;
+    uint64_t iters = (uint64_t)(TESTS_SECS * 1e6 / (us > 1 ? us : 1));  // per count, as one test alone
+    if (iters < 500) iters = 500;
+    conc_rate(k, n, 2, (uint64_t)(TESTS_WARM_SECS / TESTS_SECS * (double)iters) / 2);
     double rate[7] = {0}, top = 0;
-    for (int c = 1; c <= 6; c++) {
-        rate[c] = conc_rate(k, n, c, iters / (uint64_t)c + 50);
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 1; i <= 6; i++) {
+            int c = pass ? 7 - i : i;
+            double r = conc_rate(k, n, c, iters / (uint64_t)c + 50);
+            if (r > rate[c]) rate[c] = r;
+        }
+    for (int c = 1; c <= 6; c++)
         if (rate[c] > top) top = rate[c];
-    }
     best = 1;
     while (best < 6 && rate[best] < 0.97 * top) best++;
     FILE *f;

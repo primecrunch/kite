@@ -105,10 +105,11 @@ fairly between streams, which gives the slow last test in each round.
 
 ## 4. Tests-at-once and field measurement
 
-1. [ ] `kite_cuda_best_tests` gives each count about 0.4 s per test on a cool card. Measure for
-   longer, or re-measure from the rates real tests achieve. The 4060 held its clocks (5.2), so
-   short measurement is not the cause there, but a card at its power limit (the A4000 at 136 of
-   140 W with 2 tests) can still read differently in 0.4 s than over minutes.
+1. [x] `kite_cuda_best_tests` gave each count about 0.4 s per test on a cool card. Since 0.1.23 it
+   warms the card for 2 s, then runs each count for about 1 s twice (1 to 6, then 6 to 1) and
+   keeps the better rate, about 15 s a size. Still open: re-measuring from the rates real tests
+   achieve, and whether a card at its power limit (the A4000 at 136 of 140 W with 2 tests)
+   reads differently over seconds than over minutes.
 4. [ ] The gain from several at once depends strongly on n. 4060 Laptop, run 67: 4 at once at
    n ≈ 1.9M run at 182 to 190 µs per bit each against 58.5 alone, about 1.25×; at n ≈ 1.1M to
    1.25M, 4 to 6 at once still run at 117 to 129 µs per bit each, a much bigger gain. Check the
@@ -135,9 +136,14 @@ fairly between streams, which gives the slow last test in each round.
 
 ## 6. Host lifetime
 
-1. [ ] A `kite-prst -host` outlived the crunch client that started it. On orca on 2026-12-05 it
+1. [x] A `kite-prst -host` outlived the crunch client that started it. On orca on 2026-12-05 it
    had been up 9h40m with init as its parent, no clients on its socket, and 168 MiB on the GPU.
-   The host should exit when its last client goes and its parent is gone.
+   Cause not found: SIGINT and SIGKILL to the thin clients, mid-test and during a measurement,
+   all left a host that exited after its 120 s. Since 0.1.23 the host covers both ways its count
+   of active connections could stay up: a connection that sends no request within 10 s is
+   dropped, and a host whose clients have all been gone for 5 minutes exits even with tests still
+   running (checked with a test held in syncfs for 400 s: the host exited 301 s after its client
+   was killed).
 2. [ ] **A client hung on the A4000 and the hang survived a restart** (thread 120, comment 758,
    client v3.8.9, kite 0.1.19). During a GPU benchmark, the first time kite measured a new size
    mid-run (`GPU tests at once n=1187492 tests=4`, right after starting a test at n = 1341336),

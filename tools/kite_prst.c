@@ -57,6 +57,7 @@ typedef struct {
     pthread_cond_t cv;  // queue changed: a job arrived, one finished, or stop
     wjob *q;
     int head, count, busy, stop, err, started;
+    int left;  // host mode: the client's connection has closed (host_client_left called)
     uint32_t fpP;
     char unsynced[1200];  // a point written since the last points_sync, "" if none (Linux)
     pthread_t th;
@@ -792,6 +793,13 @@ static int run_test(const args *A) {
 // the client that started it (KITE_BACKEND and the like).
 
 #define HOST_IDLE 120
+// A host whose tests are all still running with every client gone exits after HOST_ORPHAN
+// seconds anyway: a test stops within seconds of its client going, so one that has not after
+// minutes is stuck, and a stuck test would otherwise keep the host, and its GPU memory, for ever
+// (orca, 2026-12-05: a host up 9h40m with no clients and 168 MiB on the GPU).
+#define HOST_ORPHAN 300
+// a client sends its request as soon as it connects; one that is silent this long is dropped
+#define HOST_REQUEST_SECS 10
 
 static volatile int host_stop = 0;
 
@@ -869,8 +877,16 @@ static int is_gpu(void) {
     return b && !strcmp(b, "cuda");
 }
 static pthread_mutex_t host_mu = PTHREAD_MUTEX_INITIALIZER;
-static int host_active = 0;
-static double host_idle_since = 0;
+static int host_active = 0;   // connections being served (tests, questions)
+static int host_clients = 0;  // of those, the ones whose client is still connected
+static double host_idle_since = 0, host_alone_since = 0;
+
+// a served connection's client went away; once per connection
+static void host_client_left(void) {
+    pthread_mutex_lock(&host_mu);
+    if (--host_clients == 0) host_alone_since = now();
+    pthread_mutex_unlock(&host_mu);
+}
 
 static void on_host_signal(int sig) {
     (void)sig;
@@ -909,7 +925,11 @@ static void *stop_watch(void *arg) {
             char c;
             ssize_t k = recv(w->fd, &c, 1, 0);
             if (k <= 0 || c == 'A') w->abort_flag = 1;
-            if (k <= 0) break;
+            if (k <= 0) {
+                w->left = 1;
+                host_client_left();
+                break;
+            }
         }
     }
     return NULL;
@@ -923,6 +943,8 @@ static void *serve(void *arg) {
     char **argv = NULL;
     uint32_t cnt = 0;
     int rc = 2;
+    struct timeval tv = {HOST_REQUEST_SECS, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     if (!w || recv_u32(fd, &cnt) || cnt < 1 || cnt > 64) goto done;
     argv = calloc(cnt + 1, sizeof *argv);
     for (uint32_t i = 0; i < cnt; i++) {
@@ -931,6 +953,8 @@ static void *serve(void *arg) {
             recv_all(fd, argv[i], len))
             goto done;
     }
+    tv.tv_sec = 0;  // the request is in: no timeout from here (stop_watch polls)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     w->fd = fd;
     pthread_mutex_init(&w->send_mu, NULL);
     pthread_mutex_init(&w->mu, NULL);
@@ -966,6 +990,7 @@ static void *serve(void *arg) {
     w->done = 1;
     if (watching) pthread_join(watch, NULL);
 done:
+    if (!w || !w->left) host_client_left();
     if (argv)
         for (uint32_t i = 0; i < cnt; i++) free(argv[i]);
     free(argv);
@@ -989,18 +1014,21 @@ static int host_main(const char *path) {
     int lfd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (lfd < 0 || bind(lfd, (struct sockaddr *)&sa, sizeof sa) || listen(lfd, 64)) return 2;
     host_idle_since = now();
+    int orphaned = 0;
     for (;;) {
         pthread_mutex_lock(&host_mu);
         int active = host_active;
         double idle = now() - host_idle_since;
+        orphaned = active && !host_clients && now() - host_alone_since > HOST_ORPHAN;
         pthread_mutex_unlock(&host_mu);
-        if (!active && (host_stop || idle > HOST_IDLE)) break;
+        if ((!active && (host_stop || idle > HOST_IDLE)) || orphaned) break;
         struct pollfd pf = {lfd, POLLIN, 0};
         if (poll(&pf, 1, 1000) <= 0 || host_stop) continue;
         int fd = accept(lfd, NULL, NULL);
         if (fd < 0) continue;
         pthread_mutex_lock(&host_mu);
         host_active++;
+        host_clients++;
         pthread_mutex_unlock(&host_mu);
         pthread_t th;
         if (pthread_create(&th, NULL, serve, (void *)(intptr_t)fd)) {
@@ -1008,12 +1036,14 @@ static int host_main(const char *path) {
             pthread_mutex_lock(&host_mu);
             host_active--;
             pthread_mutex_unlock(&host_mu);
+            host_client_left();
             continue;
         }
         pthread_detach(th);
     }
     unlink(path);
     close(lfd);
+    if (orphaned) _exit(0);  // the stuck threads would hold up an ordinary exit
     return 0;
 }
 
@@ -1166,7 +1196,7 @@ static int client_main(const char *path, int argc, char **argv) {
 // CUDA_VISIBLE_DEVICES), name, memory in bytes, compute capability, CUDA driver version, and
 // "compatible" or "incompatible" (kite has no GPU code for it). Exit 1, with the reason on stderr,
 // if CUDA cannot be used at all. -gpu-tests K N: how many tests of that size to run on the GPU at
-// once (kite_gpu_tests; measured the first time, a few seconds), asked of the host when
+// once (kite_gpu_tests; measured the first time, about 15 s), asked of the host when
 // KITE_HOST is set, so that a size is measured with the GPU to itself (host_tests). For a client
 // deciding whether and how to use its GPUs.
 static int gpu_info(void) {

@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define KITE_VERSION "0.1.22"
+#define KITE_VERSION "0.1.23"
 
 typedef struct kite_ctx kite_ctx;
 typedef struct kite_num kite_num;
@@ -47,7 +47,7 @@ void kite_ctx_free(kite_ctx *ctx);
 uint32_t kite_fft_len(const kite_ctx *ctx);
 const char *kite_backend_name(const kite_ctx *ctx);
 // GPU: the number of tests of this size to run at once for the most throughput, measured the
-// first time on this GPU (a few seconds) and cached in ~/.kite/cuda_tests.txt. 1 without CUDA.
+// first time on this GPU (about 15 s) and cached in ~/.kite/cuda_tests.txt. 1 without CUDA.
 // The measurements are only right with nothing else running on the GPU.
 int kite_gpu_tests(uint64_t k, uint64_t n);
 // GPU: what kite_gpu_tests returns when it has nothing to measure for this size, else 0. Takes
