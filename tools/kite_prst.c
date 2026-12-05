@@ -5,6 +5,7 @@
 #include <libgen.h>
 #include <math.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -1047,12 +1048,42 @@ static int host_connect(const char *path, const char *argv0) {
 }
 
 static int client_fd = -1;
+static volatile sig_atomic_t client_stop = 0;
 static void on_client_signal(int sig) {
     (void)sig;
     if (client_fd >= 0) {
         char c = 'A';
         (void)!write(client_fd, &c, 1);
     }
+    client_stop = 1;
+}
+
+// After a stop request the host checkpoints the test and sends its exit status within seconds.
+// A host that is stuck never does, and a thin client that waited for it could not be stopped at
+// all, so it gives the host CLIENT_STOP_GRACE seconds and then exits on its own.
+#define CLIENT_STOP_GRACE 30
+
+// recv_all for the thin client: polls, so a stop request is seen even while the host is silent
+// (a signal does not end a blocked recv, which glibc restarts). -2 when the host has not answered
+// a stop request within CLIENT_STOP_GRACE seconds, -1 when it went away.
+static int client_recv_all(int fd, void *p, size_t n) {
+    static double stop_seen = 0;
+    char *c = p;
+    while (n) {
+        struct pollfd pf = {fd, POLLIN, 0};
+        int r = poll(&pf, 1, 1000);
+        if (r < 0 && errno != EINTR) return -1;
+        if (client_stop) {
+            if (stop_seen == 0) stop_seen = now();
+            else if (now() - stop_seen > CLIENT_STOP_GRACE) return -2;
+        }
+        if (r <= 0) continue;
+        ssize_t k = recv(fd, c, n, 0);
+        if (k <= 0) return -1;
+        c += k;
+        n -= (size_t)k;
+    }
+    return 0;
 }
 
 static int client_main(const char *path, int argc, char **argv) {
@@ -1075,21 +1106,27 @@ static int client_main(const char *path, int argc, char **argv) {
     char buf[65536];
     for (;;) {
         unsigned char h[5];
-        if (recv_all(fd, h, 5)) {
-            fprintf(stderr, "kite-prst: the kite host went away\n");
+        int r = client_recv_all(fd, h, 5);
+        uint32_t n = r ? 0 : h[1] | h[2] << 8 | h[3] << 16 | (uint32_t)h[4] << 24;
+        if (!r && h[0] == 'x') {
+            int rc = 2;
+            if (n == 4) r = client_recv_all(fd, &rc, 4);
+            if (!r) return rc;
+        }
+        while (!r && n) {
+            uint32_t m = n < sizeof buf ? n : (uint32_t)sizeof buf;
+            r = client_recv_all(fd, buf, m);
+            if (!r) (void)!write(h[0] == 'e' ? 2 : 1, buf, m);
+            n -= m;
+        }
+        if (r == -2) {
+            fprintf(stderr, "kite-prst: the kite host did not stop the test within %d s; leaving it\n",
+                    CLIENT_STOP_GRACE);
             return 2;
         }
-        uint32_t n = h[1] | h[2] << 8 | h[3] << 16 | (uint32_t)h[4] << 24;
-        if (h[0] == 'x') {
-            int rc = 2;
-            if (n == 4) recv_all(fd, &rc, 4);
-            return rc;
-        }
-        while (n) {
-            uint32_t m = n < sizeof buf ? n : (uint32_t)sizeof buf;
-            if (recv_all(fd, buf, m)) return 2;
-            (void)!write(h[0] == 'e' ? 2 : 1, buf, m);
-            n -= m;
+        if (r) {
+            fprintf(stderr, "kite-prst: the kite host went away\n");
+            return 2;
         }
     }
 }

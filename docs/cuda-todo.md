@@ -20,8 +20,8 @@ Laptop) and run 61 on the RTX 5070, as of kite 0.1.19. Forum thread: primecrunch
 - **Tests-at-once measurement misses sustained load.** On the 4060 Laptop the 4 at once kite picked
   did worse than 2 at once at similar n (141 against 170 TeraOps an hour). On the A4000 the time
   per bit per test rose from 164 µs at n = 1.9M to 237 µs at 1.1M while running 2 at once, the
-  opposite of what a smaller transform should do. Probably the clocks dropping under sustained
-  load, which the runs don't show directly.
+  opposite of what a smaller transform should do. Not clock throttling (see 5.2): the 4060 held
+  2700 MHz throughout a rerun, and the A4000 is at its 140 W power limit with 2 tests at once.
 
 ## 1. Find out where the time per squaring goes
 
@@ -106,8 +106,13 @@ fairly between streams, which gives the slow last test in each round.
 ## 4. Tests-at-once and field measurement
 
 1. [ ] `kite_cuda_best_tests` gives each count about 0.4 s per test on a cool card. Measure for
-   longer, or re-measure from the rates real tests achieve, so a card that drops its clocks under
-   sustained load gets a lower count.
+   longer, or re-measure from the rates real tests achieve. The 4060 held its clocks (5.2), so
+   short measurement is not the cause there, but a card at its power limit (the A4000 at 136 of
+   140 W with 2 tests) can still read differently in 0.4 s than over minutes.
+4. [ ] The gain from several at once depends strongly on n. 4060 Laptop, run 67: 4 at once at
+   n ≈ 1.9M run at 182 to 190 µs per bit each against 58.5 alone, about 1.25×; at n ≈ 1.1M to
+   1.25M, 4 to 6 at once still run at 117 to 129 µs per bit each, a much bigger gain. Check the
+   counts kite picks at large n buy enough to be worth the extra units held.
 2. [ ] Raise the cap of 6 tests at once. A 5090 may want more, especially once batching is in.
 3. [ ] The choice between two primes and Goldilocks (`cuda_init`, `time_squarings`) is also timed
    briefly once per size, so it needs the same treatment.
@@ -115,14 +120,71 @@ fairly between streams, which gives the slow last test in each round.
 ## 5. Re-check on other cards
 
 1. [ ] Ask 3C-714 to rerun GPU benchmarks after each change.
-2. [ ] Get `nvidia-smi dmon -s pc` output from the A4000 and 4060 Laptop during a run to confirm
-   whether the clocks drop.
+2. [x] `nvidia-smi dmon -s pc` from 3C-714 (thread 120, comment 758). 4060 Laptop (Windows, WSL2,
+   115 W limit), run 67: SM clock 2700 to 2715 MHz throughout, peak 109 W, 76 °C, no throttling;
+   150 TeraOps an hour throughput against 125 straight-line, where run 65 on the same laptop
+   scored 125 against 131. A4000 (rental, CPU idle): 2 tests at once draw 136 of 140 W at 99 to
+   100% utilisation, 1530 to 1680 MHz, so the flat throughput is a power wall. No CPU work ran
+   during any of the runs looked at.
+3. [ ] The 4060 numbers come from WSL2, where GPU calls go through the Windows display driver
+   and may add time to every launch. Compare a single test under WSL2 and native Linux on one
+   card before reading too much into the 4060's single-test speed.
+4. [ ] 3C-714 offers SSH to rented data-centre cards at under $1 an hour (comment 759). A 4090
+   or 5090 would say more about big-card behaviour than a data-centre card; ask whether one is
+   available. Useful once batching (3.1) is in.
 
 ## 6. Host lifetime
 
 1. [ ] A `kite-prst -host` outlived the crunch client that started it. On orca on 2026-12-05 it
    had been up 9h40m with init as its parent, no clients on its socket, and 168 MiB on the GPU.
    The host should exit when its last client goes and its parent is gone.
+2. [ ] **A client hung on the A4000 and the hang survived a restart** (thread 120, comment 758,
+   client v3.8.9, kite 0.1.19). During a GPU benchmark, the first time kite measured a new size
+   mid-run (`GPU tests at once n=1187492 tests=4`, right after starting a test at n = 1341336),
+   the GPU went idle for 3+ minutes. The goroutine dump showed `workerpool.crunchOnEngine`
+   (pool.go:223) blocked on a channel receive with the os/exec pipes in IO wait. It left a
+   `kite-prst -host /tmp/primecrunch-0/kite-*.sock` and two `kite-prst-cuda` children, none with a
+   CUDA context. The next client run started two tests that got no CUDA context and made no
+   progress; only removing `/tmp/primecrunch-0` and killing the leftovers recovered it. The 4060
+   raised its count 4 -> 5 -> 6 in one benchmark without hanging. 3C-714 has the full dmon log and
+   the goroutine dump.
+   Investigation, 2026-12-05: the client side is only waiting (pool.go:223 is the receive of the
+   engine's outcome, and the thin `kite-prst-cuda` relays wait on the host). The host's admission
+   and measurement locking (`admit`, `host_tests`, `release_slot`) reads as consistent, session
+   state is thread-local, and a CUDA error aborts the host, which clients would see as "the kite
+   host went away", not a hang. Not reproduced on the 5070 with kite 0.1.19 and empty caches:
+   `~/kite-scratch/repro/pool.py` on orca drives a host the way the client does (40 tests over
+   n = 150k to 450k, then 15 tests from 2M to 1M with `-d -fermat a 3 -proof save 512`), measuring
+   new transform lengths with tests queued behind them, without a stall. Differences from the
+   A4000: sm_86, driver 580, probably a container (where `nvidia-smi` can't list processes, so
+   "no CUDA context" may not mean anything). Next time it happens, capture the host's thread
+   states (`/proc/<pid>/task/*/wchan` and `syscall`, or `gdb -p <pid> -batch -ex "thread apply
+   all bt"`) and GPU utilisation during the stall: a kernel stuck spinning in `k_reduce`'s
+   block-to-block wait would show the GPU busy, a test stuck in admission would show it idle.
+3. [ ] A new client must detect a dead or stuck host behind an existing socket and replace it,
+   not reuse it. The restart hang follows from the first: same kite build and directory, so the
+   same socket name, and `host_connect` only starts a host when `connect()` fails, which a stuck
+   host never makes it do.
+4. [x] Whatever the cause, the client should notice a GPU test that reports no progress for
+   several minutes, stop it, and restart the host, so a stall costs minutes, not a machine.
+   Done in primecrunch (client `internal/prst/gpu_watchdog.go`, 2026-12-05): a GPU with tests
+   running and no progress from any of them for 10 minutes, or a `-gpu-tests` question unanswered
+   for 10 minutes with none running, gets its host SIGKILLed (found by its command line, so a
+   stale host from an earlier client too) and its socket removed. The tests exit with "the kite
+   host went away", fail retryably and resume on a fresh host; an interrupted question is asked
+   again, not cached as 1. Checked on orca by freezing a real host with SIGSTOP. This also covers
+   3 in practice: a new client's tests stuck on a stale host are recovered within 10 minutes.
+5. [x] A thin client can't be stopped while its host is stuck: on SIGTERM it sends 'A' to the host
+   and keeps waiting for the host's exit frame, which a stuck host never sends (seen on orca with
+   a SIGSTOPped host: `timeout 10` never returned). So the crunch client's stop and shutdown wait
+   on it until they fall back to SIGKILL. After a stop request, the thin client should give the
+   host a grace period (say 30 s) and then exit on its own. Done 2026-12-05 (`client_recv_all`,
+   `CLIENT_STOP_GRACE` 30 s): the thin client polls, so it sees the stop while the host is silent,
+   and exits 2 with "the kite host did not stop the test within 30 s; leaving it". On orca: a
+   healthy host still stops the test in 0.19 s ("Terminating...", exit 1); a SIGSTOPped host's
+   test exits after 30.04 s.
+6. [ ] kite's test suite has no host-mode test. Add one: two tests through one host, a stop
+   request, and a stop with the host frozen.
 
 ## Outside kite (primecrunch)
 
@@ -132,3 +194,9 @@ These distort the GPU numbers but are fixed in primecrunch, not here.
   two tests at around 200 TeraOps an hour, which counts against the score. Needs more rounds, or
   the clock stopping when the GPU first runs out of work.
 - GPU benchmark runs report `utility` as PRST, not kite.
+- A machine's first GPU benchmark measures tests at once for each new size inside the timed
+  window, and no test starts at a size until it is measured, which needs the GPU to itself. Run
+  65 on the 4060 started 2 tests, then 3 more at +127 s; run 67 on the same laptop, with the sizes
+  already measured, started 4 together. The benchmark only measures the midpoint size before the
+  timer starts (`gpuBenchMachine.Calibrate`); measuring every size in the n range first would make
+  scores repeatable. Probably most of the 20% difference between runs 65 and 67.
