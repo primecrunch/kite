@@ -26,6 +26,9 @@ uint32_t pp_proof_fingerprint(uint64_t k, uint64_t n, uint32_t a);
 // Write a state file and its .md5 sidecar. Returns 0 on success.
 int pp_write(const char *path, int type, uint32_t fingerprint, int32_t iteration,
              const pp_giant *g, int ng);
+// pp_write without the fsyncs, for a caller that makes the files durable later in one go.
+int pp_write_unsynced(const char *path, int type, uint32_t fingerprint, int32_t iteration,
+                      const pp_giant *g, int ng);
 // Read a state file, checking magic, type, fingerprint and the .md5 sidecar if present.
 // Fills up to maxg giants (missing trailing giants are left empty). Returns 0 on success.
 int pp_read(const char *path, int type, uint32_t fingerprint, int32_t *iteration, pp_giant *g,

@@ -1,6 +1,9 @@
 // kite-prst: a slice of PRST's command line (Fermat tests and proofs of k*2^n-1), on kite.
 // See docs/prst-compat.md. Anything outside that slice (other forms and options) goes to PRST:
 // $KITE_PRST, or `prst` next to this binary.
+#ifdef __linux__
+#define _GNU_SOURCE  // syncfs
+#endif
 #include <inttypes.h>
 #include <libgen.h>
 #include <math.h>
@@ -55,6 +58,7 @@ typedef struct {
     wjob *q;
     int head, count, busy, stop, err, started;
     uint32_t fpP;
+    char unsynced[1200];  // a point written since the last points_sync, "" if none (Linux)
     pthread_t th;
 } sess;
 static sess plain_sess = {.fd = -1,
@@ -338,10 +342,20 @@ static void progress(void *arg, uint64_t iter, uint64_t n, double maxerr) {
     show_progress(arg, iter, 100.0 * (double)iter / (double)n);
 }
 
-// Proof points are written by a background thread: each file is fsynced (with its .md5), and
-// 512 of them in the test's path cost about 2 s at n = 1M on a GPU, where the test is ~20 s.
-// kite_prp calls points_sync before each checkpoint, verified or not, which waits for the
-// queue, so a checkpoint never covers a point that is not on disk.
+// Proof points are written by a background thread. kite_prp calls points_sync before each
+// checkpoint, verified or not, which waits for the queue and makes the files durable, so a
+// checkpoint never covers a point that is not on disk.
+//
+// On Linux the points are written without fsync and points_sync makes them durable with one
+// syncfs. An fsync per file (and per .md5) is ~1000 a test, and on a cloud volume each can take a
+// large part of a second: an A4000 host with 4 tests sat idle 58% of a benchmark, every test
+// waiting in points_sync for a full queue at once. One syncfs costs the bytes, not the round
+// trips. Elsewhere (macOS: fsync does not reach the platter, so it is cheap) each file is synced.
+#ifdef __linux__
+#define POINTS_SYNCFS 1
+#else
+#define POINTS_SYNCFS 0
+#endif
 static void *writer(void *arg) {
     sess *w = arg;
     S = w;  // its messages go to the session's output
@@ -354,24 +368,40 @@ static void *writer(void *arg) {
         w->count--;
         w->busy = 1;
         pthread_mutex_unlock(&w->mu);
-        int rc = pp_write(j.path, PP_TYPE_VALUE, w->fpP, j.iter, &j.g, 1);
+        int rc = POINTS_SYNCFS ? pp_write_unsynced(j.path, PP_TYPE_VALUE, w->fpP, j.iter, &j.g, 1)
+                               : pp_write(j.path, PP_TYPE_VALUE, w->fpP, j.iter, &j.g, 1);
         if (rc) out("Write to %s failed.\n", j.path);
         free(j.g.w);
         pthread_mutex_lock(&w->mu);
         w->busy = 0;
         if (rc) w->err = 1;
+        else if (POINTS_SYNCFS) snprintf(w->unsynced, sizeof w->unsynced, "%s", j.path);
         pthread_cond_broadcast(&w->cv);
     }
     pthread_mutex_unlock(&w->mu);
     return NULL;
 }
 
-// wait until every queued point is written; non-zero if any write failed
+// wait until every queued point is written and durable; non-zero if any write failed
 static int writer_sync(sess *w) {
     pthread_mutex_lock(&w->mu);
     while (w->count || w->busy) pthread_cond_wait(&w->cv, &w->mu);
     int err = w->err;
+    char path[sizeof w->unsynced];
+    snprintf(path, sizeof path, "%s", w->unsynced);
+    w->unsynced[0] = 0;
     pthread_mutex_unlock(&w->mu);
+#if POINTS_SYNCFS
+    // syncfs flushes the whole file system the points are on, their .md5s and renames included
+    if (!err && path[0]) {
+        int fd = open(path, O_RDONLY);
+        if (fd < 0 || syncfs(fd)) {
+            out("Sync of %s failed.\n", path);
+            err = 1;
+        }
+        if (fd >= 0) close(fd);
+    }
+#endif
     return err;
 }
 static int points_sync(void *arg) {
@@ -412,6 +442,7 @@ static int write_point(void *arg, uint32_t index, uint64_t iter, const uint64_t 
     if (!w->started) {
         w->fpP = R->fpP;
         w->stop = w->err = w->head = w->count = w->busy = 0;
+        w->unsynced[0] = 0;
         w->q = malloc(WQ * sizeof *w->q);
         w->started = w->q && !pthread_create(&w->th, NULL, writer, w);
     }

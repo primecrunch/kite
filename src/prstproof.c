@@ -73,13 +73,13 @@ static void put(buf *b, const void *p, size_t n) {
 
 static void put32(buf *b, uint32_t v) { put(b, &v, 4); }
 
-static int write_all(const char *path, const void *p, size_t n) {
+static int write_all(const char *path, const void *p, size_t n, int sync) {
     char tmp[4096];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "wb");
     if (!f) return -1;
     int ok = fwrite(p, 1, n, f) == n;
-    ok &= fflush(f) == 0 && fsync(fileno(f)) == 0;
+    ok &= fflush(f) == 0 && (!sync || fsync(fileno(f)) == 0);
     ok &= fclose(f) == 0;
     if (!ok || rename(tmp, path) != 0) {
         remove(tmp);
@@ -88,8 +88,8 @@ static int write_all(const char *path, const void *p, size_t n) {
     return 0;
 }
 
-int pp_write(const char *path, int type, uint32_t fingerprint, int32_t iteration,
-             const pp_giant *g, int ng) {  // file.cpp:198, TaskState::write
+static int write_state(const char *path, int type, uint32_t fingerprint, int32_t iteration,
+                       const pp_giant *g, int ng, int sync) {  // file.cpp:198, TaskState::write
     buf b = {0};
     put32(&b, PP_MAGIC);
     put32(&b, PP_APPID | (uint32_t)(uint8_t)type << 16);
@@ -102,9 +102,19 @@ int pp_write(const char *path, int type, uint32_t fingerprint, int32_t iteration
     char hex[33], mpath[4096];
     kite_md5_hex(b.p, b.len, hex);
     snprintf(mpath, sizeof mpath, "%s.md5", path);
-    int rc = write_all(path, b.p, b.len) || write_all(mpath, hex, 32) ? -1 : 0;
+    int rc = write_all(path, b.p, b.len, sync) || write_all(mpath, hex, 32, sync) ? -1 : 0;
     free(b.p);
     return rc;
+}
+
+int pp_write(const char *path, int type, uint32_t fingerprint, int32_t iteration,
+             const pp_giant *g, int ng) {
+    return write_state(path, type, fingerprint, iteration, g, ng, 1);
+}
+
+int pp_write_unsynced(const char *path, int type, uint32_t fingerprint, int32_t iteration,
+                      const pp_giant *g, int ng) {
+    return write_state(path, type, fingerprint, iteration, g, ng, 0);
 }
 
 static uint8_t *read_file(const char *path, size_t *len) {
