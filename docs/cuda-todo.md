@@ -84,7 +84,20 @@ another pass costs nearly as much there.
    1,700,003 and 3,400,001 (radix 5).
 2. [ ] **More threads per pass.** Fewer residues per thread (radix-4 or radix-8 levels with
    shuffles, or two threads per 16-point column) so a single test keeps more warps in flight.
-   The likely main lever for single-test speed, given 1.
+   Tried 2026-12-05 and dropped: two threads per 16-point column in `k_tp`, 8 points each, the
+   h = 8 stage of the 16-point DFT through `__shfl_xor_sync` (residues matched at 9 sizes from
+   120,001 to 4,666,096). RTX 5070, squarings a second, one test then best tests at once:
+
+   | n | one test, off | one test, on | best at once, off | best at once, on |
+   | --- | --- | --- | --- | --- |
+   | 1,000,000 | 51.2k | 58.2k | 169k (7) | 147k (6) |
+   | 1,927,265 | 40.2k | 40.0k | 77.9k (4) | 66.5k (3) |
+   | 4,666,096 | 22.5k | 19.1k | 29.4k (2) | 22.2k (2) |
+
+   Several tests at once already fill the card, so twice the threads adds no work in flight
+   there, only shuffles and half the work per thread: throughput fell 13 to 25%, and one test
+   gained only at small n. Anything here has to raise single-test speed without costing the
+   tests-at-once rate, which is what production and the benchmark's throughput score run.
 3. [ ] **Rework the carry.** Replace `k_reduce`'s block-to-block chain with a per-block carry whose
    carry-out is added by the next squaring's first pass, so the carry is not a pass of its own.
    Saves up to 6.4 µs at 1.93M.
@@ -114,9 +127,14 @@ fairly between streams, which gives the slow last test in each round.
    n ≈ 1.9M run at 182 to 190 µs per bit each against 58.5 alone, about 1.25×; at n ≈ 1.1M to
    1.25M, 4 to 6 at once still run at 117 to 129 µs per bit each, a much bigger gain. Check the
    counts kite picks at large n buy enough to be worth the extra units held.
-2. [ ] Raise the cap of 6 tests at once. A 5090 may want more, especially once batching is in.
-3. [ ] The choice between two primes and Goldilocks (`cuda_init`, `time_squarings`) is also timed
-   briefly once per size, so it needs the same treatment.
+2. [x] Raise the cap of 6 tests at once. Since 0.1.24 counts go up to 32, stopping once two in a
+   row beat the best rate by under 1%, then the same counts again downwards. On the 5070 at
+   n = 1M it now picks 7 (168k squarings a second against 163k at 6, +3%); larger sizes are
+   unchanged (4 at 1.93M, 2 at 4.67M). About 10 s a size. Bigger cards are where it should show.
+3. [x] The choice between two primes and Goldilocks (`cuda_init`) was timed on 100 squarings
+   after 30. Since 0.1.24: 1 s of warm-up, then two primes, Goldilocks, Goldilocks, two primes,
+   about 0.5 s each, the faster of each kept. Two primes still wins at 1M, 1.93M and 4.67M on
+   the 5070 (16.9 against 22.9, 24.5 against 30.2, 51.9 against 55.3 µs).
 
 ## 5. Re-check on other cards
 
@@ -196,13 +214,13 @@ fairly between streams, which gives the slow last test in each round.
 
 These distort the GPU numbers but are fixed in primecrunch, not here.
 
-- The benchmark throughput phase is about three rounds of tests, and its last minute runs one or
-  two tests at around 200 TeraOps an hour, which counts against the score. Needs more rounds, or
-  the clock stopping when the GPU first runs out of work.
-- GPU benchmark runs report `utility` as PRST, not kite.
-- A machine's first GPU benchmark measures tests at once for each new size inside the timed
-  window, and no test starts at a size until it is measured, which needs the GPU to itself. Run
-  65 on the 4060 started 2 tests, then 3 more at +127 s; run 67 on the same laptop, with the sizes
-  already measured, started 4 together. The benchmark only measures the midpoint size before the
-  timer starts (`gpuBenchMachine.Calibrate`); measuring every size in the n range first would make
-  scores repeatable. Probably most of the 20% difference between runs 65 and 67.
+- [ ] The benchmark throughput phase is about three rounds of tests, and its last minute runs one
+  or two tests at around 200 TeraOps an hour, which counts against the score. Needs more rounds,
+  or the clock stopping when the GPU first runs out of work (with credit for partial tests). Since
+  SpreadTail (v3.7.7) CPU runs lose a median 2% to it; GPU runs lose 3 to 6%, and 14% on run 64,
+  which had only 6 tests. Andy's call.
+- [x] GPU benchmark runs reported `utility` as PRST, not kite. Fixed in primecrunch #1381: the run
+  and leaderboard queries use `sp_job_utility`, so a GPU run reads "kite (GPU)".
+- [x] A machine's first GPU benchmark measured tests at once for each new size inside the timed
+  window (run 65 against 67 on the 4060). Fixed in primecrunch #1380: `gpuBenchMachine.Calibrate`
+  asks for one n in every 10k bucket of the run's range before the timer starts.

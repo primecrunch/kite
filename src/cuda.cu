@@ -1231,18 +1231,19 @@ static void release(cuda_state *st);
 static void cuda_square(kite_ctx *ctx, kite_num *x);
 
 // Microseconds per squaring of ctx's current state (on zeros: the work does not depend on them).
-static double time_squarings(kite_ctx *ctx) {
+// Microseconds per squaring over iters squarings, after warm untimed ones.
+static double time_squarings_n(kite_ctx *ctx, int warm, int iters) {
     cuda_state *st = ST(ctx);
     kite_num x;
     memset(&x, 0, sizeof x);
     CK(cudaMalloc(&x.g, (size_t)st->P * 8));
     CK(cudaMemsetAsync(x.g, 0, (size_t)st->P * 8, st->s));
-    for (int i = 0; i < 30; i++) cuda_square(ctx, &x);  // also lets the clocks come up
+    for (int i = 0; i < warm; i++) cuda_square(ctx, &x);  // also lets the clocks come up
     cudaEvent_t a, b;
     cudaEventCreate(&a);
     cudaEventCreate(&b);
     cudaEventRecord(a, st->s);
-    for (int i = 0; i < 100; i++) cuda_square(ctx, &x);
+    for (int i = 0; i < iters; i++) cuda_square(ctx, &x);
     cudaEventRecord(b, st->s);
     cudaEventSynchronize(b);
     float ms;
@@ -1251,8 +1252,9 @@ static double time_squarings(kite_ctx *ctx) {
     cudaEventDestroy(b);
     cudaFree(x.g);
     CK(cudaMemsetAsync(st->err, 0, sizeof(int), st->s));
-    return ms * 1000 / 100;
+    return ms * 1000 / iters;
 }
+static double time_squarings(kite_ctx *ctx) { return time_squarings_n(ctx, 30, 100); }
 
 // Field choice cache: one line per GPU and pair of lengths, "<key> <tp|gold> <us> <us>".
 // $KITE_CUDA_CACHE, else ~/.kite/cuda_field.txt.
@@ -1314,6 +1316,8 @@ static int field_choice(const kite_ctx *ctx, char *key, size_t len) {
 // primes allow about 2 fewer bits per digit: which wins depends on the size and the card (RTX
 // 5070: two primes at 1M, 2M, 3.5M, 4.5M, 10M, Goldilocks at 3M, 6M, 8M). The timing is only
 // right on a GPU with nothing else running, which kite-prst's host sees to (kite_gpu_tests_known).
+#define FIELD_WARM_SECS 1.0
+#define FIELD_SECS 0.5
 static int cuda_init(kite_ctx *ctx) {
     int ndev = 0;
     if (cudaGetDeviceCount(&ndev) != cudaSuccess || ndev == 0) return -1;
@@ -1325,7 +1329,7 @@ static int cuda_init(kite_ctx *ctx) {
     int choice = field_choice(ctx, key, sizeof key);
     if (choice >= 0) return setup(ctx, a, choice);
     if (setup(ctx, a, 1)) return -1;
-    double us_tp = time_squarings(ctx), us_gold = 0;
+    double us_tp = time_squarings(ctx), us_gold = 0;  // a first reading, to size the timings
     cuda_state *b = (cuda_state *)calloc(1, sizeof *b);
     if (!b) return -1;
     ctx->bk = b;
@@ -1335,7 +1339,20 @@ static int cuda_init(kite_ctx *ctx) {
         ctx->bk = a;
         return 0;
     }
-    us_gold = time_squarings(ctx);
+    // Warm the card for FIELD_WARM_SECS, then time each field twice for about FIELD_SECS, in the
+    // order two primes, Goldilocks, Goldilocks, two primes, keeping the faster of each. Up to
+    // 0.1.23 each had 100 squarings after 30 untimed, about 5 ms at n = 2M on a cold card.
+    int iters = (int)(FIELD_SECS * 1e6 / (us_tp > 1 ? us_tp : 1));
+    if (iters < 100) iters = 100;
+    ctx->bk = a;
+    time_squarings_n(ctx, 0, (int)(FIELD_WARM_SECS / FIELD_SECS * iters));
+    double t[4];
+    for (int i = 0; i < 4; i++) {
+        ctx->bk = (i == 0 || i == 3) ? a : b;
+        t[i] = time_squarings_n(ctx, 10, iters);
+    }
+    us_tp = t[0] < t[3] ? t[0] : t[3];
+    us_gold = t[1] < t[2] ? t[1] : t[2];
     choice = us_tp <= us_gold;
     cache_store(key, choice, us_tp, us_gold);
     cuda_state *keep = choice ? a : b, *drop = choice ? b : a;
@@ -1913,14 +1930,17 @@ static void *conc_run(void *a) {
     return NULL;
 }
 
-// Squarings per second with c tests of (k, n) at once, each on its own context and thread.
+#define TESTS_MAX 32  // the most tests at once kite measures (the client's -gpu-tests allows 32 too)
+
+// Squarings per second with c tests of (k, n) at once, each on its own context and thread; 0
+// if c contexts do not fit on the GPU.
 static double conc_rate(uint64_t k, uint64_t n, int c, uint64_t iters) {
     kite_opts o;
     memset(&o, 0, sizeof o);
     o.backend = KITE_BACKEND_CUDA;
-    kite_ctx *ctxs[8];
-    conc_arg args[8];
-    pthread_t th[8];
+    kite_ctx *ctxs[TESTS_MAX];
+    conc_arg args[TESTS_MAX];
+    pthread_t th[TESTS_MAX];
     pthread_barrier_t start;
     pthread_barrier_init(&start, NULL, (unsigned)c + 1);
     int made = 0;
@@ -1962,7 +1982,7 @@ static void tests_key(const cuda_state *st, char *key, size_t len) {
         if (*c == ' ') *c = '_';
 }
 static int tests_lookup(const char *key) {  // 0 when absent
-    char path[512], line[512], kk[400];
+    char path[512], line[1024], kk[400];
     int best = 0, v;
     FILE *f = tests_path(path, sizeof path) ? fopen(path, "r") : NULL;
     if (!f) return 0;
@@ -1992,8 +2012,9 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
     return tests_lookup(key);
 }
 
-// The fewest concurrent tests within 3% of the most squarings per second, 1 to 6 (RTX 5070: 5 at
-// n = 1M, 3 at 3M, 2 at 8M), measured once per kite version, GPU and transform. Other work on
+// The fewest concurrent tests within 3% of the most squarings per second, 1 to TESTS_MAX (RTX
+// 5070, 0.1.24: 7 at n = 1M, 4 at 1.93M, 2 at 4.67M), measured once per kite version, GPU and
+// transform. Other work on
 // the GPU makes every count above one look better than it is, so kite-prst's host lets the
 // tests running finish before it asks for a size not measured yet.
 //
@@ -2002,6 +2023,11 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
 // count ran once for 0.4 s with no warm-up: on orca's 5070 at n = 4.67M that measured 2 tests
 // 18% ahead of one under 0.1.21 and level with one under 0.1.22, the second run made while 24
 // CPU tests were starting. A cold card or a busy CPU in one short run decided the answer.
+//
+// Counts are tried upwards until two in a row beat the best rate so far by less than 1% (or do not
+// fit on the GPU), then the same counts again downwards. Up to 0.1.23 the counts stopped at 6,
+// which the 5070 already wanted at its smallest transform (7% faster than 5, still rising), and
+// which leaves a 5090 or a data-centre card half empty.
 #define TESTS_WARM_SECS 2.0
 #define TESTS_SECS 1.0
 extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
@@ -2021,21 +2047,26 @@ extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
     uint64_t iters = (uint64_t)(TESTS_SECS * 1e6 / (us > 1 ? us : 1));  // per count, as one test alone
     if (iters < 500) iters = 500;
     conc_rate(k, n, 2, (uint64_t)(TESTS_WARM_SECS / TESTS_SECS * (double)iters) / 2);
-    double rate[7] = {0}, top = 0;
-    for (int pass = 0; pass < 2; pass++)
-        for (int i = 1; i <= 6; i++) {
-            int c = pass ? 7 - i : i;
-            double r = conc_rate(k, n, c, iters / (uint64_t)c + 50);
-            if (r > rate[c]) rate[c] = r;
-        }
-    for (int c = 1; c <= 6; c++)
+    double rate[TESTS_MAX + 1] = {0}, top = 0;
+    int last = 0, flat = 0;  // highest count measured; counts in a row that added under 1%
+    while (last < TESTS_MAX && flat < 2) {
+        int c = ++last;
+        rate[c] = conc_rate(k, n, c, iters / (uint64_t)c + 50);
+        flat = rate[c] < 1.01 * top ? flat + 1 : 0;
         if (rate[c] > top) top = rate[c];
+        if (rate[c] == 0) break;  // does not fit
+    }
+    for (int c = last; c >= 1; c--) {
+        double r = conc_rate(k, n, c, iters / (uint64_t)c + 50);
+        if (r > rate[c]) rate[c] = r;
+        if (rate[c] > top) top = rate[c];
+    }
     best = 1;
-    while (best < 6 && rate[best] < 0.97 * top) best++;
+    while (best < last && rate[best] < 0.97 * top) best++;
     FILE *f;
     if (tests_path(path, sizeof path) && (f = fopen(path, "a"))) {
         fprintf(f, "%s %d", key, best);
-        for (int c = 1; c <= 6; c++) fprintf(f, " %.0f", rate[c]);
+        for (int c = 1; c <= last; c++) fprintf(f, " %.0f", rate[c]);
         fprintf(f, "\n");
         fclose(f);
     }
