@@ -2563,3 +2563,28 @@ it (sm_75 to sm_120 cubins, PTX for 12.0 and later). A client that wants several
 host per card with CUDA_VISIBLE_DEVICES=<UUID>, so kite's kernels need no device handling and
 the UUID keeps the right card whatever order CUDA lists them in. Checked on orca: a test pinned to
 the 5070's UUID ran; a made-up UUID reports no usable GPU.
+
+## 2026-12-05: CUDA TODO from 3C-714's GPU benchmarks
+
+- New `docs/cuda-todo.md`: open CUDA work drawn from primecrunch GPU benchmark runs 61 to 66 (RTX 3090, 4090, 5070, 5090, A4000, 4060 Laptop).
+- Main findings: one test takes 27 to 29 µs per bit on the 5070, 4090 and 5090 alike, so it is limited by launch and dependency latency; running several at once gets about 1.3× more from a 5090 than a 5070; separate CUDA streams share the GPU unevenly (the last test to join a round runs about 2.4× slower); PRPS is about 1.45× faster for one test and 1.55× with 4 at once on the 5090, with nearly all of the gap in single-test speed.
+- Plan, in order: profile (`KITE_CUDA_PROF`, `nsys`, PRPS as reference), CUDA Graphs and fewer passes per squaring, batching same-length tests into one launch, longer tests-at-once measurement with a higher cap.
+- Blog angle: on a big GPU one job is limited by latency, not compute, so throughput comes from batching jobs, not from making one job faster.
+
+## 2026-12-05: where a CUDA squaring's time goes (RTX 5070, orca)
+
+- Built kite 0.1.19 for sm_120 on orca (no crunch running there now) and timed each kernel with `KITE_CUDA_KBENCH=1`. At n = 1,927,265 (two primes, P = 3·2^16): radix fwd 2.50 µs, top fwd 4.75, low fused 6.58, top inv 3.54, radix inv 2.07, reduce 6.39; squaring 25.95. The kernels add up to the squaring, so little time is lost between launches.
+- Squaring time barely falls with size: 17.48 µs at n = 500k, 19.40 at 1M, 25.95 at 1.93M, 38.15 at 3.5M. `reduce` (carry with a block-to-block chain) is about 6 µs at every size up to 2M. Each pass has a floor of about 2 µs: a trivial kernel that reads and writes 1.5 MB takes 2.30 µs.
+- CUDA Graphs: an empty kernel drops from 1.20 to 0.41 µs a launch, but a 1.5 MB pass only from 2.30 to 2.19 µs, so graphs would save under 1 µs a squaring. Dropped from the front of the plan.
+- So single-test speed comes from fewer passes: fuse the radix-3 step into the top group, and fold the carry into the next squaring's first pass. Six passes down to three or four could take n = 2M from 26 to roughly 12 to 15 µs on the 5070. This also explains why a 5090 is no faster for one test: the floor is per pass, not per byte or per multiply.
+- PRPS uses the same transform length at n = 2M (196608), so its 18.7 µs on a 5090 comes from cheaper or fewer passes, not a smaller transform.
+- Found an orphaned `kite-prst -host` on orca (parent init, 9h40m, no clients, 168 MiB on the GPU), left by the stopped crunch client. Added to the TODO: the host should exit when its last client and its parent are gone.
+- Blog angle: a GPU kernel that touches 1.5 MB has a 2 µs floor however fast the card is, so at these sizes the number of passes sets the speed, not FLOPS or bandwidth.
+
+## 2026-12-05: radix stage fused into the CUDA top group (branch cuda-fuse-radix)
+
+- Two-prime path: the radix-3/5 stage now runs inside the top-group kernel, forward and inverse, removing two passes a squaring. A block takes its C columns in all R slices; the radix step goes through shared memory, one region per slice. `KITE_CUDA_FUSE=0` turns it off. Only where R slices fit in 48 KB of shared memory (Gu ≤ 6).
+- First version ran the slices one after another in each block: slower, 33.8 against 26.0 µs at n = 1.93M, because it left a third as many blocks of 64 threads. With a group of threads per slice it is faster: 26.3 to 24.5 µs at 1.93M, 38.5 to 35.7 at 3.5M, 24.4 to 22.3 at 1.7M (radix 5), unchanged at 1M. Several tests at once at 1.93M: 121 to 137 tests an hour, best at 3 at once instead of 5.
+- The fused kernels cost nearly as much as the two they replaced (forward 6.55 against 7.26 µs), so the "fixed 2 µs a pass" model from the profiling was wrong. The passes are short of threads: 393k residues at 16 per thread is about 24.5k threads at n = 2M, some 16 warps per SM on a 5070. That points at more threads per pass for single-test speed, and at batching tests into one launch for big cards.
+- Checked on orca: CUDA ctest 6/6, 1119·2^2000003−1 matches its known residue, fused and unfused residues agree at 860,001, 1,700,003 and 3,400,001 (radix 5).
+- Blog angle: fusing two GPU kernels removed a pass over memory but saved only 40% of what the removed kernels cost, because the bottleneck was threads in flight, not memory passes; and the first fused version was slower because it cut parallelism further.

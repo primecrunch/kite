@@ -97,30 +97,26 @@ __device__ __forceinline__ uint32_t tp_from_digit(uint64_t v, uint32_t p) {
     return (uint32_t)(d < 0 ? d + p : d);
 }
 
-// k_tp<G, C>: k_ntt's kernel on 32-bit residues. w: planar transform data. dig: int64 digits
-// read by a forward top or low kernel that starts the transform (else NULL); entries at or
-// above lim read as 0. tf/ti: level twiddles, tl entries per prime. cw/cwi: the top group's
-// column twiddles w^(+-col*freq[rho]), freq: the frequency each of its rows ends up holding.
-template <int G, int C>
-__global__ void __launch_bounds__((1 << (G - 4)) * C)
-    k_tp(uint32_t *w, const uint64_t *dig, uint32_t P, const uint2 *tf, const uint2 *ti,
-         uint32_t tl, tp_pow2 cw, tp_pow2 cwi, const uint32_t *freq, uint32_t S, int mode,
-         uint32_t lim) {
+// tp_cols<G, C, STAGED>: the column (or block) transforms of one k_tp block on one slice. smt is
+// its shared memory, t the thread's index among the block's threads for this slice. STAGED (a top group with the radix stage fused, see k_tp): the forward
+// transform reads its input from smt, where k_tp left the radix stage's output, and the inverse
+// leaves its output in smt for k_tp's inverse radix stage; else both use xb (and db) in global.
+template <int G, int C, bool STAGED>
+__device__ __forceinline__ void tp_cols(uint32_t *smt, uint32_t *xb, const uint64_t *db,
+                                        size_t base0, size_t col, size_t st, const uint2 *tf,
+                                        const uint2 *ti, const tp_pow2 &cw, const tp_pow2 &cwi,
+                                        const uint32_t *freq, int mode, uint32_t lim, int q,
+                                        int t) {
     constexpr int N = 1 << G, REM = G % 4, RL = REM ? 1 << REM : 16;
     constexpr int NL = REM ? G / 4 : G / 4 - 1;
     constexpr bool UP = C > 1;
-    extern __shared__ uint32_t smt[];
-    const int q = blockIdx.y, t = threadIdx.x, c = t % C, tt = t / C;
+    const int c = t % C, tt = t / C;
     const uint32_t p = c_tp_p[q], pn = c_tp_pn[q];
-    const size_t st = UP ? S : 1, col = UP ? (size_t)(blockIdx.x % (S / C)) * C + c : 0;
-    const size_t base0 = UP ? (size_t)(blockIdx.x / (S / C)) * ((size_t)S << G) + col
-                            : (size_t)blockIdx.x * N;
-    uint32_t *xb = w + (size_t)q * P + base0;
-    const uint64_t *db = dig ? dig + base0 : NULL;
-    tf += (size_t)q * tl;
-    ti += (size_t)q * tl;
 #define TSI(rho) LPAD((rho) * C + c)
-#define TLOAD(o) (db ? (base0 + (o) < lim ? tp_from_digit(db[o], p) : 0u) : xb[o])
+#define TLOAD(rho)                                                                              \
+    (STAGED ? smt[TSI(rho)]                                                                     \
+     : db   ? (base0 + st * (rho) < lim ? tp_from_digit(db[st * (rho)], p) : 0u)                \
+            : xb[st * (rho)])
     uint32_t a[16];
     if (mode != 1) {
         int toff = 0;
@@ -129,7 +125,7 @@ __global__ void __launch_bounds__((1 << (G - 4)) * C)
             const int L = N >> (4 * j), M = L / 16, m = tt % M, base = (tt / M) * L + m;
 #pragma unroll
             for (int r = 0; r < 16; r++)
-                a[r] = j == 0 ? TLOAD(st * (base + M * r)) : smt[TSI(base + M * r)];
+                a[r] = j == 0 ? TLOAD(base + M * r) : smt[TSI(base + M * r)];
             tp_dif<16>(a, q);
 #pragma unroll
             for (int i = 1; i < 16; i++) {
@@ -143,7 +139,7 @@ __global__ void __launch_bounds__((1 << (G - 4)) * C)
         }
 #pragma unroll
         for (int i = 0; i < 16; i++)
-            a[i] = NL == 0 ? TLOAD(st * (16 * tt + i)) : smt[TSI(16 * tt + i)];
+            a[i] = NL == 0 ? TLOAD(16 * tt + i) : smt[TSI(16 * tt + i)];
 #pragma unroll
         for (int r = 0; r < 16; r += RL) tp_dif<RL>(a + r, q);
         if (UP) {
@@ -177,7 +173,10 @@ __global__ void __launch_bounds__((1 << (G - 4)) * C)
     for (int r = 0; r < 16; r += RL) tp_dit<RL>(a + r, q);
     if constexpr (NL == 0) {
 #pragma unroll
-        for (int i = 0; i < 16; i++) xb[st * (16 * tt + i)] = a[i];
+        for (int i = 0; i < 16; i++) {
+            if (STAGED) smt[TSI(16 * tt + i)] = a[i];
+            else xb[st * (16 * tt + i)] = a[i];
+        }
     } else {
 #pragma unroll
         for (int i = 0; i < 16; i++) smt[TSI(16 * tt + i)] = a[i];
@@ -198,7 +197,7 @@ __global__ void __launch_bounds__((1 << (G - 4)) * C)
             tp_dit<16>(a, q);
 #pragma unroll
             for (int r = 0; r < 16; r++) {
-                if (j == 0) xb[st * (base + M * r)] = a[r];
+                if (j == 0 && !STAGED) xb[st * (base + M * r)] = a[r];
                 else smt[TSI(base + M * r)] = a[r];
             }
             if (j > 0) {
@@ -243,6 +242,81 @@ __device__ __forceinline__ void tp_dft_odd(uint32_t *a, const tp_rdft &W, int q)
     }
 #pragma unroll
     for (int i = 0; i < R; i++) a[i] = o[i];
+}
+
+// k_tp<G, C, R>: k_ntt's kernel on 32-bit residues, one launch of the top group (C > 1, columns) or the low group (C = 1, blocks).
+// w: planar transform data. dig: int64 digits read by a forward kernel that starts the transform
+// (else NULL); entries at or above lim read as 0. tf/ti: level twiddles, tl entries per prime.
+// cw/cwi: the top group's column twiddles w^(+-col*freq[rho]), freq: the frequency each of its
+// rows ends up holding.
+//
+// R > 1 (top group only) fuses the radix-R stage in, saving a pass over the data each way: a
+// block takes its C columns in all R slices (stride m2 = S*2^G), with a group of threads for each
+// slice so the slices run side by side. Forward, it reads them, does
+// the radix DFTs and twiddles (k_tp_radix_fwd's arithmetic) into shared memory, one region per
+// slice, and runs each slice's columns from there. Inverse, each slice's columns end in shared
+// memory, and the inverse radix stage (k_tp_radix_inv's) writes the result.
+template <int G, int C, int R>
+__global__ void __launch_bounds__((1 << (G - 4)) * C * R)
+    k_tp(uint32_t *w, const uint64_t *dig, uint32_t P, const uint2 *tf, const uint2 *ti,
+         uint32_t tl, tp_pow2 cw, tp_pow2 cwi, const uint32_t *freq, uint32_t S, int mode,
+         uint32_t lim, tp_pow2 rt, tp_pow2 rti, tp_rdft W, tp_rdft Wi) {
+    constexpr int N = 1 << G, SHW = N * C + N * C / 16;  // shared words per slice
+    constexpr int T1 = (N / 16) * C;                      // threads per slice
+    constexpr bool UP = C > 1;
+    static_assert(R == 1 || UP, "the radix stage fuses into the top group only");
+    extern __shared__ uint32_t smt[];
+    const int q = blockIdx.y, sl = threadIdx.x / T1, t = threadIdx.x % T1, c = t % C, tt = t / C;
+    const size_t st = UP ? S : 1, col = UP ? (size_t)(blockIdx.x % (S / C)) * C + c : 0;
+    const size_t base0 = UP ? (size_t)(blockIdx.x / (S / C)) * ((size_t)S << G) + col
+                            : (size_t)blockIdx.x * N;
+    uint32_t *x = w + (size_t)q * P, *xb = x + base0;
+    tf += (size_t)q * tl;
+    ti += (size_t)q * tl;
+    if constexpr (R == 1) {
+        tp_cols<G, C, false>(smt, xb, dig ? dig + base0 : NULL, base0, col, st, tf, ti, cw, cwi,
+                             freq, mode, lim, q, t);
+    } else {
+        const uint32_t p = c_tp_p[q];
+        const size_t m2 = (size_t)S << G;  // base0 = col: the grid covers one slice
+        if (mode != 1) {
+            for (int i = sl; i < 16; i += R) {
+                const int row = 16 * tt + i;
+                const size_t j = base0 + st * row;
+                uint32_t a[R];
+#pragma unroll
+                for (int s = 0; s < R; s++) {
+                    const size_t g = s * m2 + j;
+                    a[s] = dig ? (g < lim ? tp_from_digit(dig[g], p) : 0u) : x[g];
+                }
+                tp_dft_odd<R>(a, W, q);
+                smt[LPAD(row * C + c)] = a[0];
+#pragma unroll
+                for (int s = 1; s < R; s++)
+                    smt[s * SHW + LPAD(row * C + c)] =
+                        tp_twe(a[s], rt, q, s * m2 + j, (uint32_t)(s * j), p);
+            }
+            __syncthreads();
+        }
+        tp_cols<G, C, true>(smt + sl * SHW, xb + sl * m2, NULL, base0 + sl * m2, col, st, tf, ti,
+                            cw, cwi, freq, mode, lim, q, t);
+        if (mode == 1) {
+            __syncthreads();
+            for (int i = sl; i < 16; i += R) {
+                const int row = 16 * tt + i;
+                const size_t j = base0 + st * row;
+                uint32_t b[R];
+                b[0] = smt[LPAD(row * C + c)];
+#pragma unroll
+                for (int s = 1; s < R; s++)
+                    b[s] = tp_twe(smt[s * SHW + LPAD(row * C + c)], rti, q, s * m2 + j,
+                                  (uint32_t)(s * j), p);
+                tp_dft_odd<R>(b, Wi, q);
+#pragma unroll
+                for (int s = 0; s < R; s++) x[s * m2 + j] = b[s];
+            }
+        }
+    }
 }
 
 // radix stage, forward: R values at stride m2 -> DFT -> twiddle w_P^(t*j) (rt: powers of w_P).

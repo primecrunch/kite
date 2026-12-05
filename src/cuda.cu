@@ -728,6 +728,7 @@ typedef struct {
     uint32_t pace_n, pace_i;
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
     int tp;
+    int tfuse;  // the radix (3 or 5) fused into the top group's kernel (k_tp), or 0
     uint32_t *wk, *wk2;                    // planar residues: the transform, a multiplier's
     uint2 *tlt, *tlti, *tut, *tuti;        // level twiddles, low and top group (Shoup pairs)
     uint32_t tl_lo, tl_up;                 // their entries per prime
@@ -988,6 +989,13 @@ static void tp_setup(cuda_state *st) {
     st->crt_invs = ci.y;
     CK(cudaMalloc(&st->wk, (size_t)2 * P * 4));
     CK(cudaMalloc(&st->wk2, (size_t)2 * P * 4));
+    // Fuse the radix stage into the top group where its R slices of shared memory fit in 48 KB
+    // (KITE_CUDA_FUSE=0 turns it off): saves two passes over the data a squaring.
+    uint32_t C = Gu == 9 ? 16 : 32;
+    st->tfuse = r > 1 && Gu >= 4 && (size_t)r * Q * C * 17 / 16 * 4 <= 48 * 1024 &&
+                        env_u32("KITE_CUDA_FUSE", 1)
+                    ? (int)r
+                    : 0;
 }
 
 // Goldilocks transform setup: groups, roots and twiddle tables.
@@ -1542,19 +1550,33 @@ static void reduce_product(kite_ctx *ctx, kite_num *x) {
 
 // ---- two-prime transform -------------------------------------------------------------------------
 
-template <int G, int C>
+// R > 1: the top group with the radix-R stage fused in (k_tp), one block for each C columns of
+// all R slices
+template <int G, int C, int R = 1>
 static void tp_go(const cuda_state *st, uint32_t *w, const uint64_t *dig, int mode) {
     constexpr int N = 1 << G;
     uint32_t S = 1u << st->G0;
-    size_t sh = (size_t)(N * C + N * C / 16) * 4;
-    dim3 grid(C > 1 ? st->radix * (S / C) : st->P / N, 2);
+    size_t sh = (size_t)R * (N * C + N * C / 16) * 4;
+    dim3 grid(C > 1 ? (R > 1 ? 1 : st->radix) * (S / C) : st->P / N, 2);
     if (C > 1)
-        k_tp<G, C><<<grid, (N / 16) * C, sh, st->s>>>(w, dig, st->P, st->tut, st->tuti, st->tl_up,
-                                                      st->tcw, st->tcwi, st->tfreq, S, mode,
-                                                      st->Lw);
+        k_tp<G, C, R><<<grid, (N / 16) * C * R, sh, st->s>>>(
+            w, dig, st->P, st->tut, st->tuti, st->tl_up, st->tcw, st->tcwi, st->tfreq, S, mode,
+            st->Lw, st->trt, st->trti, st->trw, st->trwi);
     else
-        k_tp<G, C><<<grid, (N / 16) * C, sh, st->s>>>(w, dig, st->P, st->tlt, st->tlti, st->tl_lo,
-                                                      st->tcw, st->tcwi, NULL, S, mode, st->Lw);
+        k_tp<G, C, 1><<<grid, (N / 16) * C, sh, st->s>>>(
+            w, dig, st->P, st->tlt, st->tlti, st->tl_lo, st->tcw, st->tcwi, NULL, S, mode, st->Lw,
+            st->trt, st->trti, st->trw, st->trwi);
+}
+// the top group, with the radix stage fused in where st->tfuse says so
+template <int G, int C>
+static void tp_go_top(const cuda_state *st, uint32_t *w, const uint64_t *dig, int mode) {
+    if constexpr ((1 << G) * C * 5 * 17 / 16 * 4 <= 48 * 1024) {
+        if (st->tfuse == 5) return tp_go<G, C, 5>(st, w, dig, mode);
+    }
+    if constexpr ((1 << G) * C * 3 * 17 / 16 * 4 <= 48 * 1024) {
+        if (st->tfuse == 3) return tp_go<G, C, 3>(st, w, dig, mode);
+    }
+    tp_go<G, C>(st, w, dig, mode);
 }
 static void tp_low(const cuda_state *st, uint32_t *w, int mode) {
     switch (st->G0) {
@@ -1568,12 +1590,12 @@ static void tp_low(const cuda_state *st, uint32_t *w, int mode) {
 // top group: 32 columns per block (128-byte rows), 16 for 512-point columns
 static void tp_top(const cuda_state *st, uint32_t *w, const uint64_t *dig, int mode) {
     switch (st->logm - st->G0) {
-    case 4: tp_go<4, 32>(st, w, dig, mode); break;
-    case 5: tp_go<5, 32>(st, w, dig, mode); break;
-    case 6: tp_go<6, 32>(st, w, dig, mode); break;
-    case 7: tp_go<7, 32>(st, w, dig, mode); break;
-    case 8: tp_go<8, 32>(st, w, dig, mode); break;
-    default: tp_go<9, 16>(st, w, dig, mode); break;
+    case 4: tp_go_top<4, 32>(st, w, dig, mode); break;
+    case 5: tp_go_top<5, 32>(st, w, dig, mode); break;
+    case 6: tp_go_top<6, 32>(st, w, dig, mode); break;
+    case 7: tp_go_top<7, 32>(st, w, dig, mode); break;
+    case 8: tp_go_top<8, 32>(st, w, dig, mode); break;
+    default: tp_go_top<9, 16>(st, w, dig, mode); break;
     }
 }
 static void tp_radix_fwd(const cuda_state *st, uint32_t *w, const uint64_t *dig) {
@@ -1592,7 +1614,7 @@ static void tp_radix_inv(const cuda_state *st, uint32_t *w) {
 }
 // digits -> residues in w, all but the low group (which the caller runs, alone or fused)
 static void tp_forward_top(const cuda_state *st, uint32_t *w, const uint64_t *dig) {
-    if (st->radix > 1) {
+    if (st->radix > 1 && !st->tfuse) {
         tp_radix_fwd(st, w, dig);
         dig = NULL;
     }
@@ -1600,7 +1622,7 @@ static void tp_forward_top(const cuda_state *st, uint32_t *w, const uint64_t *di
 }
 static void tp_inverse_top(const cuda_state *st, uint32_t *w) {
     tp_top(st, w, NULL, 1);
-    if (st->radix > 1) tp_radix_inv(st, w);
+    if (st->radix > 1 && !st->tfuse) tp_radix_inv(st, w);
 }
 static void tp_square(kite_ctx *ctx, kite_num *x) {
     cuda_state *st = ST(ctx);
@@ -1706,11 +1728,12 @@ static void kbench(kite_ctx *ctx) {
             st->tp ? "two primes" : "Goldilocks", st->radix, st->logm, st->b, st->G0, st->ngr);
     if (st->tp) {
         CK(cudaMemsetAsync(st->wk, 0, (size_t)st->P * 8, st->s));
-        if (st->radix > 1) KB("radix fwd", tp_radix_fwd(st, st->wk, x));
-        KB("top fwd", tp_top(st, st->wk, st->radix > 1 ? NULL : x, 0));
+        if (st->radix > 1 && !st->tfuse) KB("radix fwd", tp_radix_fwd(st, st->wk, x));
+        KB(st->tfuse ? "radix+top fwd" : "top fwd",
+           tp_top(st, st->wk, st->radix > 1 && !st->tfuse ? NULL : x, 0));
         KB("low fused", tp_low(st, st->wk, 2));
-        KB("top inv", tp_top(st, st->wk, NULL, 1));
-        if (st->radix > 1) KB("radix inv", tp_radix_inv(st, st->wk));
+        KB(st->tfuse ? "top+radix inv" : "top inv", tp_top(st, st->wk, NULL, 1));
+        if (st->radix > 1 && !st->tfuse) KB("radix inv", tp_radix_inv(st, st->wk));
     } else {
         if (st->radix > 1) KB("radix fwd", radix_fwd(st, x));
         KB("groups fwd", fwd_groups(st, x, 0));
