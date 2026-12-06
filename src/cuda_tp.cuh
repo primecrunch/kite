@@ -28,6 +28,19 @@
 __constant__ uint32_t c_tp_p[2], c_tp_pn[2];             // primes, -p^-1 mod 2^32
 __constant__ uint32_t c_tp_w[2][2][8], c_tp_ws[2][2][8];  // [prime][fwd, inv][e]: w16^(+-e)
 
+// Shared-memory index for 32-bit residues (32 banks of 4 bytes), with no pad words. LPAD's one
+// pad word per 16 suits 8-byte Goldilocks words; on 4-byte words it puts c = 0 and c = 31 of a
+// row on one bank, two wavefronts for every access in the top group.
+// C = 32: a warp is one row of 32 columns, 32 consecutive words, so the plain index has no
+// conflicts. (The swizzle there cost 4% of throughput at n = 1.93M with 4 tests at once on the
+// RTX 5070 for no gain: the top group is not limited by shared memory.)
+// C = 16 and the low group (C = 1): TP_SWZ, a bijection on each 512-word run that XORs bits 5 to
+// 8 into bits 0 to 4, gives one wavefront per warp on every pattern of tp_cols and k_tp for
+// G0 = 11 or 12 and Gu = 9; G0 = 9 or 10 (n below about 200k) keeps one 2-way level.
+#define TP_SWZ(i) ((i) ^ (((i) >> 5) & 15) ^ ((((i) >> 7) & 3) << 3))
+template <int C>
+__device__ __forceinline__ int tp_si(int i) { return C == 32 ? i : TP_SWZ(i); }
+
 __device__ __forceinline__ uint32_t tp_r2(uint32_t x, uint32_t p2) { return x >= p2 ? x - p2 : x; }
 // a*w mod p in [0, 2p) for any a < 2^32, with ws = floor(w*2^32/p)
 __device__ __forceinline__ uint32_t tp_shoup(uint32_t a, uint32_t w, uint32_t ws, uint32_t p) {
@@ -112,7 +125,7 @@ __device__ __forceinline__ void tp_cols(uint32_t *smt, uint32_t *xb, const uint6
     constexpr bool UP = C > 1;
     const int c = t % C, tt = t / C;
     const uint32_t p = c_tp_p[q], pn = c_tp_pn[q];
-#define TSI(rho) LPAD((rho) * C + c)
+#define TSI(rho) tp_si<C>((rho) * C + c)
 #define TLOAD(rho)                                                                              \
     (STAGED ? smt[TSI(rho)]                                                                     \
      : db   ? (base0 + st * (rho) < lim ? tp_from_digit(db[st * (rho)], p) : 0u)                \
@@ -153,7 +166,7 @@ __device__ __forceinline__ void tp_cols(uint32_t *smt, uint32_t *xb, const uint6
 #pragma unroll
             for (int i = 0; i < 16; i++) smt[TSI(16 * tt + i)] = a[i];
             __syncthreads();
-            for (int e = t; e < N; e += N / 16) xb[e] = smt[LPAD(e)];
+            for (int e = t; e < N; e += N / 16) xb[e] = smt[TP_SWZ(e)];
             return;
         }
 #pragma unroll
@@ -164,7 +177,7 @@ __device__ __forceinline__ void tp_cols(uint32_t *smt, uint32_t *xb, const uint6
             a[i] = tp_twe(xb[st * (16 * tt + i)], cwi, q, col + st * (16 * tt + i),
                           (uint32_t)col * freq[16 * tt + i], p);
     } else {
-        for (int e = t; e < N; e += N / 16) smt[LPAD(e)] = xb[e];
+        for (int e = t; e < N; e += N / 16) smt[TP_SWZ(e)] = xb[e];
         __syncthreads();
 #pragma unroll
         for (int i = 0; i < 16; i++) a[i] = smt[TSI(16 * tt + i)];
@@ -261,8 +274,8 @@ __global__ void __launch_bounds__((1 << (G - 4)) * C * R)
     k_tp(uint32_t *w, const uint64_t *dig, uint32_t P, const uint2 *tf, const uint2 *ti,
          uint32_t tl, tp_pow2 cw, tp_pow2 cwi, const uint32_t *freq, uint32_t S, int mode,
          uint32_t lim, tp_pow2 rt, tp_pow2 rti, tp_rdft W, tp_rdft Wi) {
-    constexpr int N = 1 << G, SHW = N * C + N * C / 16;  // shared words per slice
-    constexpr int T1 = (N / 16) * C;                      // threads per slice
+    constexpr int N = 1 << G, SHW = N * C;  // shared words per slice
+    constexpr int T1 = (N / 16) * C;        // threads per slice
     constexpr bool UP = C > 1;
     static_assert(R == 1 || UP, "the radix stage fuses into the top group only");
     extern __shared__ uint32_t smt[];
@@ -290,10 +303,10 @@ __global__ void __launch_bounds__((1 << (G - 4)) * C * R)
                     a[s] = dig ? (g < lim ? tp_from_digit(dig[g], p) : 0u) : x[g];
                 }
                 tp_dft_odd<R>(a, W, q);
-                smt[LPAD(row * C + c)] = a[0];
+                smt[tp_si<C>(row * C + c)] = a[0];
 #pragma unroll
                 for (int s = 1; s < R; s++)
-                    smt[s * SHW + LPAD(row * C + c)] =
+                    smt[s * SHW + tp_si<C>(row * C + c)] =
                         tp_twe(a[s], rt, q, s * m2 + j, (uint32_t)(s * j), p);
             }
             __syncthreads();
@@ -306,10 +319,10 @@ __global__ void __launch_bounds__((1 << (G - 4)) * C * R)
                 const int row = 16 * tt + i;
                 const size_t j = base0 + st * row;
                 uint32_t b[R];
-                b[0] = smt[LPAD(row * C + c)];
+                b[0] = smt[tp_si<C>(row * C + c)];
 #pragma unroll
                 for (int s = 1; s < R; s++)
-                    b[s] = tp_twe(smt[s * SHW + LPAD(row * C + c)], rti, q, s * m2 + j,
+                    b[s] = tp_twe(smt[s * SHW + tp_si<C>(row * C + c)], rti, q, s * m2 + j,
                                   (uint32_t)(s * j), p);
                 tp_dft_odd<R>(b, Wi, q);
 #pragma unroll

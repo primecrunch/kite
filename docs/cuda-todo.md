@@ -210,6 +210,91 @@ fairly between streams, which gives the slow last test in each round.
 6. [ ] kite's test suite has no host-mode test. Add one: two tests through one host, a stop
    request, and a stop with the host frozen.
 
+## 7. From the outside review (2026-12-06)
+
+3C-714's AI assistant read the CUDA backend and prototyped changes on the 4060 Laptop (sm_89,
+WSL2), sent by email. Line references checked against f07c6c0. Their throughput figures are 3 s
+runs (see 4) and their correctness checks stop at n = 100k, so each change needs residues at
+production n against prst before it ships. 3C offered the prototype diff; ask for one patch per
+item.
+
+**Needs** names the card that can show the gain. Every item can be built and checked for
+correctness on the 5070 in orca.
+
+1. [ ] **Twiddle tables count against L2 once per test.** Each context builds its own
+   `tcw`/`tcwi`/`trt`/`trti`, and the full-table choice (`tp_setup`, full while the tables fit in
+   60% of L2) budgets for one context. n = 1.93M: 8.4 MB a test, so 4 at once hold 33.6 MB of
+   identical tables on the 4060's 32 MB L2. Their ablation at 4 at once: shared tables +28% at
+   1.93M, +51% at 3.5M. Fix: share the immutable tables across contexts in the host process (keyed
+   by prime, G0, radix, full), and divide the L2 budget by the tests at once for whatever is not
+   shared. First check needs no code: 4 at once with `KITE_CUDA_TWFULL=0` against 1. Does not
+   explain the A4000 (4 MB L2 already gets factored tables).
+   **Needs:** 4060 Laptop (3C) for the gain; 5070 to see whether 1.93M at 4 at once or 4.67M at
+   2 already spills its 48 MB.
+2. [x] **`LPAD` gives 32-bit shared memory a 2-way bank conflict.** One pad word per 16 suits
+   64-bit Goldilocks words; on `uint32_t` with C = 32, c = 0 and c = 31 land on the same bank.
+   Done on branch `cuda-tp-swizzle` (2026-12-06): no pad words in the two-prime path; the plain
+   index for C = 32 (already conflict-free), their XOR swizzle `TP_SWZ` for C = 16 and the low
+   group (a simulation of every access pattern gives one wavefront per warp at G0 = 11, 12 and
+   Gu = 9). ncu at n = 1.93M: bank conflicts in the fused top group from about 49k to under 1.2k
+   a launch, shared wavefronts 104k to 55k, but its time unchanged (11.2/15.2 µs), so the top
+   group is not limited by shared memory on the 5070; the low group 126k to 100k wavefronts,
+   13.1 to about 11 µs. The swizzle at C = 32 as well (their version) cost 3.9% at 1.93M with 4
+   at once, from the index arithmetic. Final version against 0.1.24, ABBA, squarings a second:
+
+   | n | one test | best at once |
+   | --- | --- | --- |
+   | 1,000,000 | 50.1k to 51.6k (+3.0%) | 165.5k to 164.6k (7, −0.6%) |
+   | 1,927,265 | 39.6k to 40.3k (+1.9%) | 77.9k to 77.8k (4, −0.15%) |
+   | 3,500,000 | 27.9k to 27.8k (0%) | 32.2k to 32.5k (3, +0.9%) |
+   | 4,666,096 | 22.9k to 24.1k (+5.2%) | 28.4k to 30.1k (2, +5.8%) |
+
+   The full-load figures at 1M and 1.93M are 20 s runs, 4 of each, and overlap. The 4060 saw 11
+   to 19% on the NTT kernels; ask 3C to run this build. Without the pad words radix 3 fits the
+   48 KB fusion limit at Gu = 7 too. Checked: CUDA ctest (6/6) and residues against 0.1.24 at
+   1M, 1.7M, 1.93M, 3.4M, 3.5M and 4.67M, plus forced shapes at 3.5M (G0 = 8: Gu = 9, C = 16;
+   G0 = 10: radix 3 fused at Gu = 7; G0 = 12) and 4.67M (G0 = 12).
+   **Needs:** 4060 Laptop (3C) to confirm the gain there.
+3. [ ] **Drop the SNAP copies on an exact backend.** `prp.c` copies x every 32 squarings for a
+   round-off replay; the NTT backends never report round-off, so the copy is dead work (up to 3 MB
+   D2D each time, a few percent). Also unblocks graphs over several squarings (6).
+   **Needs:** 5070.
+4. [ ] **Context setup stalls every other test.** `kite_ctx_new` uploads `c_tp_*` with
+   `cudaMemcpyToSymbol`, does its copies and memsets on the legacy stream, and ends with
+   `cudaDeviceSynchronize()`, so each new test in a host briefly stops the others (and would break
+   graph capture in another thread). kite-prst also makes three contexts per test (probe, test,
+   proof compression). Fix: constants once (`pthread_once`), create `st->s` first, async copies on
+   it, `cudaStreamSynchronize(st->s)`. Small gain, once a test.
+   **Needs:** 5070 (correctness with tests at once; the stall shows in a timeline, which needs
+   `nsys`, see 1.3).
+5. [ ] **Stateless `k_reduce`.** Same goal as 2.3 by a different route. Today 1 warp of 8 works the
+   `i128` carry loop, `sv` takes 16.9 KB of shared memory, blocks chain through a spin on
+   `flags[blk-1] == gen`, and `fold2_warp` divides an `i128` by k. Their prototype: 4 warps,
+   `int64` pieces split before multiplying by k, swizzled 8 KB shared memory, a small patch kernel
+   for the block carries. 4060 `kbench square` at 1.93M: 50.6 to 40.2 µs. `reduce` is 6.4 of 26 µs
+   on the 5070 (1.1), the largest single-test target we can measure ourselves. Also removes the
+   per-launch `gen` that stops graph capture, and the spin that 6.2 suspects in the A4000 hang.
+   **Needs:** 5070.
+6. [ ] **CUDA Graphs.** 4060 under WSL2, one test at n = 1M: 59.4 to 24.2 µs a squaring, 4 at once
+   2.5× the tests an hour. That is WSL2 launch cost (their baseline is slower at 1M than at 1.93M);
+   on native Linux the 5070 saves under 1 µs a squaring (1.2). Needs 5 first, and 3 for graphs of
+   several squarings. Ship behind an env flag and have 3C measure.
+   **Needs:** 4060 Laptop under WSL2 (3C), or any Windows GPU user; answers 5.3 at the same time.
+7. [ ] **Skip the zero slices on the first forward pass.** Digits above about P/2 are zero, so for
+   radix 3 slice 2, and for radix 5 slices 3 and 4, are zero going into `tp_dft_odd`.
+   **Needs:** 5070.
+8. [ ] **Digits as 32 bits.** `x->g` and `st->r` are `uint64_t`; with b ≤ 28 an `int32_t` holds a
+   balanced digit, halving the digit buffers' traffic in every pass that touches them.
+   **Needs:** 5070.
+9. [ ] **TP_P0 = 975175681** (465·2^21 + 1, prime, < 2^30, radix 3 and 5 roots): +10.7% CRT range
+   for every radix, so each b step reaches a higher n. 880803841's 2^23 is unused (logm ≤ 21).
+   For radix 1 only, {998244353, 1004535809} gives +20.6%.
+   **Needs:** 5070 (residues; the gain is arithmetic, not timing).
+10. [ ] **C = 16 top group on big cards.** At 1.93M the fused top group is 128 blocks, under a
+    5090's 170 SMs; C = 16 doubles the blocks, halves shared memory, and lets the radix fuse up to
+    Gu = 7. Overlaps with 3.1, which is the bigger change.
+    **Needs:** 4090 or 5090 (5.4); on the 5070 only a check that it costs nothing.
+
 ## Outside kite (primecrunch)
 
 These distort the GPU numbers but are fixed in primecrunch, not here.
