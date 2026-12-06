@@ -232,16 +232,17 @@ correctness on the 5070 in orca.
    explain the A4000 (4 MB L2 already gets factored tables).
    **Needs:** 4060 Laptop (3C) for the gain; 5070 to see whether 1.93M at 4 at once or 4.67M at
    2 already spills its 48 MB.
-2. [x] **`LPAD` gives 32-bit shared memory a 2-way bank conflict.** One pad word per 16 suits
+2. [ ] **`LPAD` gives 32-bit shared memory a 2-way bank conflict.** One pad word per 16 suits
    64-bit Goldilocks words; on `uint32_t` with C = 32, c = 0 and c = 31 land on the same bank.
-   Done on branch `cuda-tp-swizzle` (2026-12-06): no pad words in the two-prime path; the plain
+   Shipped in 0.1.25 (2026-12-06), reverted in 0.1.26 (see below): no pad words in the two-prime path; the plain
    index for C = 32 (already conflict-free), their XOR swizzle `TP_SWZ` for C = 16 and the low
    group (a simulation of every access pattern gives one wavefront per warp at G0 = 11, 12 and
    Gu = 9). ncu at n = 1.93M: bank conflicts in the fused top group from about 49k to under 1.2k
    a launch, shared wavefronts 104k to 55k, but its time unchanged (11.2/15.2 µs), so the top
    group is not limited by shared memory on the 5070; the low group 126k to 100k wavefronts,
    13.1 to about 11 µs. The swizzle at C = 32 as well (their version) cost 3.9% at 1.93M with 4
-   at once, from the index arithmetic. Final version against 0.1.24, ABBA, squarings a second:
+   at once, from the index arithmetic. Final version against 0.1.24, both built on orca with nvcc
+   13.1, ABBA, squarings a second:
 
    | n | one test | best at once |
    | --- | --- | --- |
@@ -255,7 +256,15 @@ correctness on the 5070 in orca.
    48 KB fusion limit at Gu = 7 too. Checked: CUDA ctest (6/6) and residues against 0.1.24 at
    1M, 1.7M, 1.93M, 3.4M, 3.5M and 4.67M, plus forced shapes at 3.5M (G0 = 8: Gu = 9, C = 16;
    G0 = 10: radix 3 fused at Gu = 7; G0 = 12) and 4.67M (G0 = 12).
-   **Needs:** 4060 Laptop (3C) to confirm the gain there.
+   **Reverted in 0.1.26.** The release build (kite's workflow, CUDA 12.8) of the same source was
+   slower: 0.1.25 against 0.1.24, both release binaries, `kite-prst -gpu-tests` ABBA on the 5070:
+   1.93M one test 36.2k against 38.0k squarings a second (−4.7%), 4 at once 70.3k against 73.2k
+   (−4.0%); 1M one test −4.4%, 7 at once 148.6k against 157.5k (−5.6%). Found from Andy's GPU
+   benchmark run 83 (534 TeraOps an hour against 571 for run 73). nvcc 12.8 makes slower code of
+   the swizzle's index arithmetic than 13.1 does. Before trying again: compare the 12.8 code for
+   `k_tp` (`cuobjdump -sass`) with 13.1's, and time a 12.8 build (the release toolchain, see
+   cuda-workflow.md step 8) of every variant, not only 13.1 builds.
+   **Needs:** 5070 with the release toolchain; then 4060 Laptop (3C) for the gain there.
 3. [ ] **Drop the SNAP copies on an exact backend.** `prp.c` copies x every 32 squarings for a
    round-off replay; the NTT backends never report round-off, so the copy is dead work (up to 3 MB
    D2D each time, a few percent). Also unblocks graphs over several squarings (6).

@@ -10,13 +10,15 @@
 # It then checks the binary, since no GPU is needed to: it asks the system for nothing beyond libc
 # and libm, needs no glibc newer than Ubuntu 22.04's, and carries code for every GPU listed.
 # Used by CI and the release workflow; runs on an Apple Silicon Mac too (Docker emulates x86-64),
-# just slower.
+# just slower. KITE_CUDA_SMS="120" builds for those GPUs only: the release toolchain's code for
+# one card, to time before a release (see docs/cuda-workflow.md), in a fraction of the time.
 set -eu
 cd "$(dirname "$0")/.."
-docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src nvidia/cuda:12.8.1-devel-ubuntu22.04 sh -c '
+docker run --rm --platform linux/amd64 -e SMS="${KITE_CUDA_SMS:-75 80 86 89 90 100 120}" \
+  -v "$PWD":/src -w /src nvidia/cuda:12.8.1-devel-ubuntu22.04 sh -c '
   set -e
   apt-get update -qq && apt-get install -y -qq cmake libgmp-dev python3 >/dev/null
-  sms="75 80 86 89 90 100 120"
+  sms="$SMS"
   archs=$(for s in $sms; do printf "%s-real;" $s; done)120-virtual
   cmake -S . -B build-linux-cuda -DCMAKE_BUILD_TYPE=Release -DKITE_CUDA=ON \
     -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES="$archs" \

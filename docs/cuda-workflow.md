@@ -1,8 +1,9 @@
 # CUDA change workflow
 
 How a change to the CUDA backend (`src/cuda.cu`, `src/cuda_tp.cuh`) gets from an idea to a
-release. Written after cuda-todo 7.2 (kite 0.1.25), which followed it end to end. Open work is in
-[cuda-todo.md](cuda-todo.md).
+release. Written after cuda-todo 7.2, which shipped in kite 0.1.25 and was reverted in 0.1.26:
+it was timed only on orca's CUDA 13.1 builds, and the release's CUDA 12.8 build of the same source
+was 4 to 6% slower (step 2). Open work is in [cuda-todo.md](cuda-todo.md).
 
 The rule the steps serve: a change ships if it helps the best tests-at-once throughput, which is
 what production and the GPU benchmark's score run. A faster single test or a cleaner profile is
@@ -45,6 +46,20 @@ ssh orca 'cd ~/kite-NAME && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DKIT
 
 Keep each variant tried in its own directory (`kite-swz`, `kite-swz2`, ...) so any of them can be
 run again.
+
+orca's builds use nvcc 13.1; releases are built by `tools/build-linux-cuda.sh` with CUDA 12.8
+(so they run on NVIDIA driver 570 or newer), and the two compilers make different code from the
+same source: 13.1 builds of 0.1.24 run 8 to 9% faster than its release on the 5070, and 7.2's
+swizzle was neutral under 13.1 and 4 to 6% slower under 12.8. Use orca's builds to explore; any
+variant that might ship must also be timed as a 12.8 build. orca has no Docker; the Mac does,
+with the image cached, and `KITE_CUDA_SMS=120` builds the 5070's code only:
+
+```sh
+KITE_CUDA_SMS=120 tools/build-linux-cuda.sh          # on the Mac: build-linux-cuda/kite-prst
+scp build-linux-cuda/kite-prst orca:kite-scratch/kite-prst-NAME-128
+```
+
+Build the base the same way from `main` (or use the previous release's binary, step 8).
 
 ## 3. Check the claim before coding
 
@@ -104,6 +119,19 @@ Where the difference is within a couple of percent, repeat at that size with `--
 four runs of each (ABBA BAAB), and report the means with their ranges. If the ranges overlap,
 call it unchanged.
 
+The 12.8 builds are `kite-prst` only. Time them, and release binaries, with the host's own
+tests-at-once measurement (the one the client and the GPU benchmark use), each run with fresh
+caches so it measures rather than reads:
+
+```sh
+W=~/kite-scratch/gt; mkdir -p $W; export KITE_BACKEND=cuda; i=0
+for b in 0.1.24 NAME-128 NAME-128 0.1.24; do i=$((i+1))
+  KITE_CUDA_CACHE=$W/f$i.txt KITE_CUDA_TESTS_CACHE=$W/t$i.txt \
+    ~/kite-scratch/kite-prst-$b -gpu-tests 2393 1927265 >/dev/null
+  echo "$b $(tail -1 $W/t$i.txt | cut -d' ' -f2-)"   # count chosen, then squarings/s at 1, 2, ...
+done
+```
+
 ## 6. Correctness at production size
 
 1. `ctest -R cuda` in the branch's build directory (6 tests, about 2 minutes). These only reach
@@ -139,6 +167,11 @@ git push origin main && git push origin v0.1.N
 gh run list --limit 3                      # release and ci for the tag
 gh release view v0.1.N                     # once release.yml has finished: four assets
 ```
+
+Before embedding, time the release's `kite-prst` (from `kite-0.1.N-linux-amd64-cuda.tar.gz`,
+checked against `SHA256SUMS`) against the previous release's with `-gpu-tests` as in step 5,
+at 1M and 1.93M. The embed waits until it is at least as fast. (0.1.25 skipped this; Andy's GPU
+benchmark run on the new client found the regression.)
 
 The primecrunch client embeds kite separately: a primecrunch PR "embed kite 0.1.N" (as #1384),
 then a client release. Users only get the change from that client release.

@@ -992,7 +992,7 @@ static void tp_setup(cuda_state *st) {
     // Fuse the radix stage into the top group where its R slices of shared memory fit in 48 KB
     // (KITE_CUDA_FUSE=0 turns it off): saves two passes over the data a squaring.
     uint32_t C = Gu == 9 ? 16 : 32;
-    st->tfuse = r > 1 && Gu >= 4 && (size_t)r * Q * C * 4 <= 48 * 1024 &&
+    st->tfuse = r > 1 && Gu >= 4 && (size_t)r * Q * C * 17 / 16 * 4 <= 48 * 1024 &&
                         env_u32("KITE_CUDA_FUSE", 1)
                     ? (int)r
                     : 0;
@@ -1573,7 +1573,7 @@ template <int G, int C, int R = 1>
 static void tp_go(const cuda_state *st, uint32_t *w, const uint64_t *dig, int mode) {
     constexpr int N = 1 << G;
     uint32_t S = 1u << st->G0;
-    size_t sh = (size_t)R * N * C * 4;
+    size_t sh = (size_t)R * (N * C + N * C / 16) * 4;
     dim3 grid(C > 1 ? (R > 1 ? 1 : st->radix) * (S / C) : st->P / N, 2);
     if (C > 1)
         k_tp<G, C, R><<<grid, (N / 16) * C * R, sh, st->s>>>(
@@ -1587,10 +1587,10 @@ static void tp_go(const cuda_state *st, uint32_t *w, const uint64_t *dig, int mo
 // the top group, with the radix stage fused in where st->tfuse says so
 template <int G, int C>
 static void tp_go_top(const cuda_state *st, uint32_t *w, const uint64_t *dig, int mode) {
-    if constexpr ((1 << G) * C * 5 * 4 <= 48 * 1024) {
+    if constexpr ((1 << G) * C * 5 * 17 / 16 * 4 <= 48 * 1024) {
         if (st->tfuse == 5) return tp_go<G, C, 5>(st, w, dig, mode);
     }
-    if constexpr ((1 << G) * C * 3 * 4 <= 48 * 1024) {
+    if constexpr ((1 << G) * C * 3 * 17 / 16 * 4 <= 48 * 1024) {
         if (st->tfuse == 3) return tp_go<G, C, 3>(st, w, dig, mode);
     }
     tp_go<G, C>(st, w, dig, mode);
