@@ -222,7 +222,7 @@ item.
 **Needs** names the card that can show the gain. Every item can be built and checked for
 correctness on the 5070 in orca.
 
-1. [ ] **Twiddle tables count against L2 once per test.** Each context builds its own
+1. [x] **Twiddle tables count against L2 once per test.** Each context builds its own
    `tcw`/`tcwi`/`trt`/`trti`, and the full-table choice (`tp_setup`, full while the tables fit in
    60% of L2) budgets for one context. n = 1.93M: 8.4 MB a test, so 4 at once hold 33.6 MB of
    identical tables on the 4060's 32 MB L2. Their ablation at 4 at once: shared tables +28% at
@@ -246,6 +246,13 @@ correctness on the 5070 in orca.
    copy should give full-table speed with the flat curve. Scaling the factored curve by the
    single-test ratio suggests +7% at 4.67M, +2 to 3% at 3.5M, nothing at 1.93M (n = 1M was 166.5k
    full against 150.4k factored at 7, no fall-off within the counts measured).
+   Done in 0.1.28: one reference-counted copy of the tables per (GPU, radix, length, low group,
+   full) in the process, shared by every test in a host (`KITE_CUDA_SHARETW=0` keeps private
+   copies). Release toolchain against 0.1.27, `-gpu-tests` ABBA, at kite's pick: 4.67M 29.4k to
+   30.7k (+4.6%), 3.5M +1.0%, 1.93M +0.2%, 1M unchanged; past the pick the curve now stays flat
+   (4.67M at 4 tests: 21.1k before, 30.0k now). Whole tests, 4 through one host: 4.67M 673.6 s to
+   631.0 s (−6.3%), 3.5M 384.9 s to 384.1 s, residues identical. compute-sanitizer memcheck clean
+   with 4 contexts sharing. The 4060's 32 MB L2 should gain more; 3C to measure.
 2. [ ] **`LPAD` gives 32-bit shared memory a 2-way bank conflict.** One pad word per 16 suits
    64-bit Goldilocks words; on `uint32_t` with C = 32, c = 0 and c = 31 land on the same bank.
    Shipped in 0.1.25 (2026-12-06), reverted in 0.1.26 (see below): no pad words in the two-prime path; the plain
@@ -287,7 +294,7 @@ correctness on the 5070 in orca.
    bare squarings and cannot see it, so whole tests were timed: 4 kite-prst tests at once through
    a host at n = 1.93M with `-proof save 512`, release toolchain, ABBA: 104.05 s against 104.3 s
    for 0.1.27, residues identical. A 1.5 MB copy every 32 squarings is under 1%, not the review's
-   few percent. Goes out with the next change that does pay.
+   few percent. Released with 7.1 in 0.1.28.
 4. [ ] **Context setup stalls every other test.** `kite_ctx_new` uploads `c_tp_*` with
    `cudaMemcpyToSymbol`, does its copies and memsets on the legacy stream, and ends with
    `cudaDeviceSynchronize()`, so each new test in a host briefly stops the others (and would break

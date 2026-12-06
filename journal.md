@@ -2653,3 +2653,11 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - 7.1: on the 5070, full per-test twiddle tables are 9 to 14% faster for one test than the factored ones, but past the best count each extra test costs throughput (4.67M: 28.8k squarings a second at 2, 21.0k at 4), while factored tables stay flat (27.2k at 3, 26.5k at 4). The identical tables, one copy per test, crowd the 48 MB L2 here too. A shared copy should keep the single-test speed and the flat curve; rough estimate +7% at 4.67M, little at 1.93M.
 - 7.3: skipping the replay snapshots on CUDA (branch cuda-nosnap) changed whole-test time by 0.2% (104.05 s against 104.3 s, 4 at once at 1.93M), residues identical. Measured with whole tests because `-gpu-tests` times bare squarings and never runs the snapshot code. Held for the next release.
 - Blog angle: the tests-at-once curve, not the best point on it, shows a cache problem: a resource that is duplicated per job makes every extra job cost throughput.
+
+## 2026-12-06: kite 0.1.28, twiddle tables shared between tests (TODO 7.1)
+
+- The column and radix twiddle tables are read-only and identical for every test of a size, but each test built its own copy: up to 16.8 MB a test at n = 3.5M. Now one reference-counted copy per transform and GPU in the process, built under a lock and freed by the last test.
+- RTX 5070, release toolchain against 0.1.27: at kite's chosen count +4.6% at n = 4.67M (orca's production size), +1.0% at 3.5M, +0.2% at 1.93M, nothing at 1M. Whole tests, 4 through one host: 4.67M 6.3% faster, residues identical. The throughput curve past the best count is now flat (4.67M with 4 tests: 21.1k squarings a second before, 30.0k after), so a count above the best no longer costs a quarter of the GPU.
+- Also in 0.1.28: no replay snapshots on CUDA (7.3), which measured no gain on its own.
+- A whole-test check first came back in 0.2 s with no residues: 1003*2^n-1 is divisible by 3 for every even n, and kite-prst said so. Candidates for such checks are now screened for factors below 32 first.
+- Blog angle: sharing one read-only table between jobs changed nothing for one job and up to 6% for the production mix; the cost of duplication only showed in the tests-at-once curve.
