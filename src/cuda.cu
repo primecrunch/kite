@@ -1134,13 +1134,12 @@ static void tp_setup(cuda_state *st) {
     uint32_t *hf = (uint32_t *)malloc((size_t)Q * 4);
     for (uint32_t rho = 0; rho < Q; rho++) hf[rho] = ntt_freq(rho, Q);
     // full tables while all four fit in 60% of L2 (KITE_CUDA_TWFULL=0/1 forces)
-    int l2 = 0;
-    cudaDeviceGetAttribute(&l2, cudaDevAttrL2CacheSize, 0);
+    int l2 = 0, dev = 0, share = (int)env_u32("KITE_CUDA_SHARETW", 1);
+    cudaGetDevice(&dev);  // this context's GPU, which on a mixed machine need not be device 0
+    cudaDeviceGetAttribute(&l2, cudaDevAttrL2CacheSize, dev);
     size_t bytes = (size_t)2 * 8 * (2 * (size_t)Pm + (r > 1 ? 2 * (size_t)P : 0));
     int full = (int)env_u32("KITE_CUDA_TWFULL", bytes <= 0.6 * l2);
     tp_layout lay = {S, Q, Pm, hf};
-    int dev = 0, share = (int)env_u32("KITE_CUDA_SHARETW", 1);
-    cudaGetDevice(&dev);
     struct tp_tw_shared *e = NULL;
     if (share) {
         pthread_mutex_lock(&tp_tw_lock);  // held while building, so a second test waits and shares
@@ -1184,6 +1183,9 @@ static void tp_setup(cuda_state *st) {
     // Fuse the radix stage into the top group where its R slices of shared memory fit in 48 KB
     // (KITE_CUDA_FUSE=0 turns it off): saves two passes over the data a squaring.
     uint32_t C = Gu == 9 ? 16 : 32;
+    // The limit counts LPAD's pad words, though the 32-column top group no longer has them
+    // (tp_si): without them radix 3 would also fuse at Gu = 7 (n around 7M), and that measured
+    // 3.3% slower at the best tests at once on the RTX 5070 than the radix stage on its own.
     st->tfuse = r > 1 && Gu >= 4 && (size_t)r * Q * C * 17 / 16 * 4 <= 48 * 1024 &&
                         env_u32("KITE_CUDA_FUSE", 1)
                     ? (int)r
@@ -1773,7 +1775,7 @@ template <int G, int C, int R = 1>
 static void tp_go(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mode) {
     constexpr int N = 1 << G;
     uint32_t S = 1u << st->G0;
-    size_t sh = (size_t)R * (N * C + N * C / 16) * 4;
+    size_t sh = (size_t)R * tp_words<C>(N * C) * 4;
     dim3 grid(C > 1 ? (R > 1 ? 1 : st->radix) * (S / C) : st->P / N, 2);
     if (C > 1)
         k_tp<G, C, R><<<grid, (N / 16) * C * R, sh, st->s>>>(

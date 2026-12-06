@@ -253,7 +253,7 @@ correctness on the 5070 in orca.
    (4.67M at 4 tests: 21.1k before, 30.0k now). Whole tests, 4 through one host: 4.67M 673.6 s to
    631.0 s (−6.3%), 3.5M 384.9 s to 384.1 s, residues identical. compute-sanitizer memcheck clean
    with 4 contexts sharing. The 4060's 32 MB L2 should gain more; 3C to measure.
-2. [ ] **`LPAD` gives 32-bit shared memory a 2-way bank conflict.** One pad word per 16 suits
+2. [x] **`LPAD` gives 32-bit shared memory a 2-way bank conflict.** One pad word per 16 suits
    64-bit Goldilocks words; on `uint32_t` with C = 32, c = 0 and c = 31 land on the same bank.
    Shipped in 0.1.25 (2026-12-06), reverted in 0.1.26 (see below): no pad words in the two-prime path; the plain
    index for C = 32 (already conflict-free), their XOR swizzle `TP_SWZ` for C = 16 and the low
@@ -286,6 +286,25 @@ correctness on the 5070 in orca.
    `k_tp` (`cuobjdump -sass`) with 13.1's, and time a 12.8 build (the release toolchain, see
    cuda-workflow.md step 8) of every variant, not only 13.1 builds.
    **Needs:** 5070 with the release toolchain; then 4060 Laptop (3C) for the gain there.
+   **C = 32 part shipped in 0.1.31** (branch `cuda-small`, 2026-12-06): the 32-column top group
+   indexes shared memory plainly (`tp_si`/`tp_words` in cuda_tp.cuh), with no swizzle anywhere, so
+   none of 0.1.25's index arithmetic; C = 16 and the low group keep `LPAD`. The 48 KB fusion limit
+   still counts the pad words: without them radix 3 also fuses at Gu = 7 (n around 7M), and that
+   was 3.3% slower at the best count than the radix stage on its own, so the rule is unchanged.
+   Orca builds, `kite throughput` ABBA against 0.1.30's source, at kite's count: +0.9% at 1M (7),
+   +0.7% at 1.93M (4), +0.9% at 3.5M (3), +4.7% at 4.67M (2); one test +1.5%, +0.4%, +0.8%,
+   +5.8%; 7M level. Release toolchain (CUDA 13.0) against the 0.1.30 release, `-gpu-tests`, fresh
+   caches, ABBA, squarings a second:
+
+   | n | one test | best at once |
+   | --- | --- | --- |
+   | 1,000,000 | 52.5k to 53.1k (+1.1%) | 176.5k to 180.1k (8, +2.1%) |
+   | 1,927,265 | 40.5k to 41.5k (+2.3%) | 81.3k to 82.9k (4, +2.0%) |
+   | 4,670,000 | 23.2k to 23.6k (+1.7%) | 30.8k to 31.9k (2, +3.7%) |
+
+   Checked: CUDA ctest 6/6; residues identical to 0.1.30's source at the production sizes,
+   Goldilocks and the forced shapes. The swizzle for C = 16 and the low group stays untried with
+   the release toolchain.
 3. [x] **Drop the SNAP copies on an exact backend.** `prp.c` copies x every 32 squarings for a
    round-off replay; the NTT backends never report round-off, so the copy is dead work (up to 3 MB
    D2D each time, a few percent). Also unblocks graphs over several squarings (6).
@@ -383,6 +402,16 @@ correctness on the 5070 in orca.
     5090's 170 SMs; C = 16 doubles the blocks, halves shared memory, and lets the radix fuse up to
     Gu = 7. Overlaps with 3.1, which is the bigger change.
     **Needs:** 4090 or 5090 (5.4); on the 5070 only a check that it costs nothing.
+11. [x] **Comment 805 (thread 120), a second review.** Checked 2026-12-06 on the 5070:
+    - L2 size read from device 0 in `tp_setup`: fixed in 0.1.31, it now asks the context's own
+      device. Only a machine with two different GPUs could pick the wrong table size.
+    - `tp_mont` in 32-bit pieces: residues right, 0.6 to 0.8% slower at every size than the
+      64-bit form nvcc already handles. Dropped.
+    - Uneven rows per thread in the radix loop: no gain to be had. A block has R·N·C/16 threads
+      for N·C butterflies, so some threads do 6 rows at R = 3 (4 at R = 5) however they are
+      spread; moving rows changes which threads wait, not the block's time.
+    - Radix 3 fused at Gu = 7 once the C = 32 pad words go: 3.3% slower (see 2). Off.
+    - Kernel parameter size (about 550 bytes a launch): small next to the launch. Not pursued.
 
 ## 8. Release toolchain
 
@@ -423,6 +452,11 @@ These distort the GPU numbers but are fixed in primecrunch, not here.
   or the clock stopping when the GPU first runs out of work (with credit for partial tests). Since
   SpreadTail (v3.7.7) CPU runs lose a median 2% to it; GPU runs lose 3 to 6%, and 14% on run 64,
   which had only 6 tests. Andy's call.
+  Since #1380 (no measuring inside the timed phase): run 90 on the 5070 lost about 0.3%. The
+  5090 (runs 88 and 89) still loses 3.5 to 6%: 7 slots, 21 tests largest first, and kite's count
+  at n around 1.9M is 5, so `fillGPU` (it takes only the head of the queue) ran rounds of
+  5, 7, 7 and 2. Proposed: in the benchmark only, fill a round's spare room from the back of the
+  queue. Not built.
 - [x] GPU benchmark runs reported `utility` as PRST, not kite. Fixed in primecrunch #1381: the run
   and leaderboard queries use `sp_job_utility`, so a GPU run reads "kite (GPU)".
 - [x] A machine's first GPU benchmark measured tests at once for each new size inside the timed
