@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define KITE_VERSION "0.1.29"
+#define KITE_VERSION "0.1.30"
 
 typedef struct kite_ctx kite_ctx;
 typedef struct kite_num kite_num;
