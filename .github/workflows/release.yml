@@ -5,7 +5,7 @@ name: release
 #   kite-X.Y.Z-macos-arm64.tar.gz   kite-prst and kite, for macOS 11+ on Apple Silicon
 #   kite-X.Y.Z-linux-amd64-cuda.tar.gz
 #                                   kite-prst for Linux x86-64 with an NVIDIA GPU (glibc 2.34+,
-#                                   driver 570+), the binary the primecrunch client embeds
+#                                   driver 580+), the binary the primecrunch client embeds
 #   kite-bench.sh                   the benchmark script, pinned to this release's tarball by
 #                                   version and SHA-256, so it downloads and checks it itself
 #   SHA256SUMS
@@ -82,7 +82,7 @@ jobs:
 
           It writes a Markdown report to paste into the primecrunch forum.
 
-          kite-$VERSION-linux-amd64-cuda.tar.gz is kite-prst for Linux x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 570 or newer, glibc 2.34 or newer), run with KITE_BACKEND=cuda.
+          kite-$VERSION-linux-amd64-cuda.tar.gz is kite-prst for Linux x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 580 or newer, glibc 2.34 or newer), run with KITE_BACKEND=cuda.
           EOF
           gh release create "$GITHUB_REF_NAME" --title "kite $VERSION" --notes-file notes.md \
             dist/kite-$VERSION-macos-arm64.tar.gz dist/kite-$VERSION-linux-amd64-cuda.tar.gz \

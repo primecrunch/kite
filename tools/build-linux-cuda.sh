@@ -1,10 +1,13 @@
 #!/bin/sh
 # Release build of kite-prst for Linux x86-64 with the CUDA backend, in Docker: Ubuntu 22.04
-# (glibc 2.35) and CUDA 12.8 (NVIDIA driver 570 or newer), so it runs on more systems than a build
-# on a current host would. GPU code for the RTX 20 to 50 series and the data-centre parts from the
-# A100 to the B200 and B300 (sm_75 to sm_120; sm_100 code runs on sm_103 too), plus PTX for later
-# ones (PTX only compiles for a GPU at least as new as sm_120). The CUDA runtime and the C/C++
-# runtimes are linked statically; the NVIDIA driver supplies libcuda at run time. Output:
+# (glibc 2.35) and CUDA 13.0 (NVIDIA driver 580 or newer), so it runs on more systems than a build
+# on a current host would. CUDA 13.0 rather than 12.8 (driver 570): on an RTX 5070 its code runs
+# 5.6 to 10% more tests an hour at n = 1M to 4.7M, and 13.1's 1 to 3% fewer than 13.0's (kite
+# 0.1.27, docs/cuda-todo.md 8.1); 13.0 also matches the driver minimum, so its PTX compiles on
+# every driver the binary runs on. GPU code for the RTX 20 to 50 series and the data-centre parts
+# from the A100 to the B200 and B300 (sm_75 to sm_120; sm_100 code runs on sm_103 too), plus PTX
+# for later ones (PTX only compiles for a GPU at least as new as sm_120). The CUDA runtime and the
+# C/C++ runtimes are linked statically; the NVIDIA driver supplies libcuda at run time. Output:
 # build-linux-cuda/kite-prst.
 #
 # It then checks the binary, since no GPU is needed to: it asks the system for nothing beyond libc
@@ -15,7 +18,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 docker run --rm --platform linux/amd64 -e SMS="${KITE_CUDA_SMS:-75 80 86 89 90 100 120}" \
-  -v "$PWD":/src -w /src nvidia/cuda:12.8.1-devel-ubuntu22.04 sh -c '
+  -v "$PWD":/src -w /src nvidia/cuda:13.0.2-devel-ubuntu22.04 sh -c '
   set -e
   apt-get update -qq && apt-get install -y -qq cmake libgmp-dev python3 >/dev/null
   sms="$SMS"

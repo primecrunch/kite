@@ -47,16 +47,16 @@ ssh orca 'cd ~/kite-NAME && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DKIT
 Keep each variant tried in its own directory (`kite-swz`, `kite-swz2`, ...) so any of them can be
 run again.
 
-orca's builds use nvcc 13.1; releases are built by `tools/build-linux-cuda.sh` with CUDA 12.8
-(so they run on NVIDIA driver 570 or newer), and the two compilers make different code from the
-same source: 13.1 builds of 0.1.24 run 8 to 9% faster than its release on the 5070, and 7.2's
-swizzle was neutral under 13.1 and 4 to 6% slower under 12.8. Use orca's builds to explore; any
-variant that might ship must also be timed as a 12.8 build. orca has no Docker; the Mac does,
-with the image cached, and `KITE_CUDA_SMS=120` builds the 5070's code only:
+orca's builds use nvcc 13.1; releases are built by `tools/build-linux-cuda.sh` in Docker with
+CUDA 13.0 since 0.1.27 (12.8 before), and different compilers make different code from the same
+source: 7.2's swizzle was neutral under 13.1 and 4 to 6% slower under 12.8, and 13.0 runs 1 to 3%
+more tests at once than 13.1 on unchanged source. Use orca's builds to explore; any variant that
+might ship must also be timed as a release-toolchain build. orca has no Docker; the Mac does,
+with the image cached, and `KITE_CUDA_SMS=120` builds the 5070's code only (about 80 s):
 
 ```sh
 KITE_CUDA_SMS=120 tools/build-linux-cuda.sh          # on the Mac: build-linux-cuda/kite-prst
-scp build-linux-cuda/kite-prst orca:kite-scratch/kite-prst-NAME-128
+scp build-linux-cuda/kite-prst orca:kite-scratch/kite-prst-NAME-rel
 ```
 
 Build the base the same way from `main` (or use the previous release's binary, step 8).
@@ -119,13 +119,13 @@ Where the difference is within a couple of percent, repeat at that size with `--
 four runs of each (ABBA BAAB), and report the means with their ranges. If the ranges overlap,
 call it unchanged.
 
-The 12.8 builds are `kite-prst` only. Time them, and release binaries, with the host's own
+The release-toolchain builds are `kite-prst` only. Time them, and release binaries, with the host's own
 tests-at-once measurement (the one the client and the GPU benchmark use), each run with fresh
 caches so it measures rather than reads:
 
 ```sh
 W=~/kite-scratch/gt; mkdir -p $W; export KITE_BACKEND=cuda; i=0
-for b in 0.1.24 NAME-128 NAME-128 0.1.24; do i=$((i+1))
+for b in 0.1.N NAME-rel NAME-rel 0.1.N; do   # 0.1.N: the last release i=$((i+1))
   KITE_CUDA_CACHE=$W/f$i.txt KITE_CUDA_TESTS_CACHE=$W/t$i.txt \
     ~/kite-scratch/kite-prst-$b -gpu-tests 2393 1927265 >/dev/null
   echo "$b $(tail -1 $W/t$i.txt | cut -d' ' -f2-)"   # count chosen, then squarings/s at 1, 2, ...

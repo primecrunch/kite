@@ -2641,3 +2641,9 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 
 - 0.1.26 built exactly as a release but with the CUDA 13.1 image (sm_120 only, on the Mac in Docker, 6 minutes emulated) against the 0.1.26 release on the 5070: best tests at once +4.6% at 1M, +5.6% at 1.93M, +8.1% at 4.67M; one test +6 to 9%. Same residue. Somewhat less than orca's native 13.1 builds (+8 to 9%), still the largest single gain on the list.
 - Cost: driver 580 or newer. Of the 20 CUDA machines reporting to primecrunch, two have older drivers (CUDA 12.2 and 12.8). On those a 13.x build fails cleanly (insufficient driver, no GPU work, CPU work carries on). Options in cuda-todo 8.1; Andy's call.
+
+## 2026-12-06: kite 0.1.27, Linux GPU build on CUDA 13.0 (driver 580 or newer)
+
+- Andy's decision after the 13.1 measurement: require a CUDA 13.0 driver. Built 0.1.26 source with the 13.0.2 image too and timed all three on the 5070 (`-gpu-tests`, fresh caches, ABBA): best tests at once against the 12.8 release, 13.0 +5.6% at 1M, +7.7% at 1.93M, +10.4% at 4.67M; 13.1 +4.3%, +5.4%, +7.0%. 13.1 wins one test by about 3% at 1M and 1.93M, which is not what production or the benchmark runs. 13.0 also matches the new driver minimum: the release's sm_120 PTX (for GPUs newer than the binary knows) built by 13.1 would not compile on a 13.0 driver.
+- 0.1.27 is 0.1.26's source built with CUDA 13.0.2. Cost: of the 20 CUDA machines reporting to primecrunch, the A100 on driver 12.8 (GPU-only, 25 tests that week) loses GPU work until its driver is updated; the 4070 SUPER on 12.2 never ran GPU tests. On an older driver the CUDA runtime refuses to start, so `-gpu-info` exits 1 and the client keeps doing CPU work.
+- Blog angle: a newer compiler is not always faster (13.1 below 13.0 at full load), and the toolchain alone moved throughput more than the kernel change that started the day.

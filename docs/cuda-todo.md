@@ -307,7 +307,7 @@ correctness on the 5070 in orca.
 
 ## 8. Release toolchain
 
-1. [ ] **Build releases with CUDA 13.1 instead of 12.8?** Same source (0.1.26), same release
+1. [x] **Build releases with CUDA 13.1 instead of 12.8?** Same source (0.1.26), same release
    build (`tools/build-linux-cuda.sh`, Ubuntu 22.04, static runtime) but the
    `nvidia/cuda:13.1.0-devel-ubuntu22.04` image, sm_120 only, against the 0.1.26 release, ABBA
    `-gpu-tests` on the 5070, squarings a second:
@@ -326,7 +326,14 @@ correctness on the 5070 in orca.
    two need a driver update), ship both builds and let the client pick by driver version (about
    19 MB more in the Linux client), or stay. Andy's call. Not yet checked: the gain on other
    cards (needs 3C-714), and a full seven-architecture 13.1 build.
-   **Needs:** 5070 (done); other cards via 3C-714.
+   **Decided 2026-12-06: CUDA 13.0 from kite 0.1.27, driver 580 or newer.** 13.0.2 built the same
+   way, ABBA against 13.1 and the 0.1.26 release, best tests at once: 1M 158.0k (12.8), 166.8k
+   (13.0, +5.6%), 164.8k (13.1); 1.93M 73.6k, 79.3k (+7.7%), 77.6k; 4.67M 26.3k, 29.1k (+10.4%),
+   28.2k. 13.1 is about 3% faster for one test at 1M and 1.93M, 13.0 faster at once everywhere,
+   and 13.0's PTX compiles on any 580 driver (13.1's needs a 13.1 driver). The A100 on driver
+   12.8 (25 GPU tests in the week before) stops GPU work until its driver is updated; the 4070
+   SUPER on 12.2 had never run a GPU test.
+   **Needs:** other cards via 3C-714, to confirm the gain beyond the 5070.
 
 ## Outside kite (primecrunch)
 
