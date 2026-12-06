@@ -733,6 +733,7 @@ typedef struct {
     uint2 *tlt, *tlti, *tut, *tuti;        // level twiddles, low and top group (Shoup pairs)
     uint32_t tl_lo, tl_up;                 // their entries per prime
     tp_pow2 tcw, tcwi, trt, trti;          // column and radix twiddles
+    struct tp_tw_shared *twc;              // the shared copy they are from (NULL: st's own)
     uint32_t *tfreq;                       // top group: the frequency each row holds
     tp_rdft trw, trwi;
     uint32_t crt_inv, crt_invs;            // p0^-1 mod p1 and its Shoup companion
@@ -911,6 +912,48 @@ static uint32_t tp_radix_exp(uint32_t idx, const void *a) {  // idx = t*m2 + j
     return (idx / L->m2) * (idx % L->m2);
 }
 
+// The column and radix twiddle tables, shared by every context in the process with the same
+// transform on the same GPU. They are read-only and up to 8 bytes a point, so several tests at once
+// each holding their own copy crowd the data out of L2: on an RTX 5070 (48 MB) full tables lost
+// throughput with every test past the best count, from 28.8k to 21.0k squarings a second at
+// n = 4.67M going from 2 tests to 4 (cuda-todo 7.1). Reference-counted: the last context to go
+// frees them. KITE_CUDA_SHARETW=0 gives each context its own, for comparison.
+struct tp_tw_shared {
+    int dev, full;
+    uint32_t radix, logm, G0;
+    tp_pow2 t[4];  // tcw, tcwi, trt, trti
+    int refs;
+    struct tp_tw_shared *next;
+};
+static pthread_mutex_t tp_tw_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct tp_tw_shared *tp_tw_list;
+
+static void tp_tw_free(tp_pow2 *t) {
+    for (int i = 0; i < 4; i++) {
+        cudaFree((void *)t[i].full);
+        cudaFree((void *)t[i].lo);
+        cudaFree((void *)t[i].hi);
+    }
+}
+static void tp_tw_release(cuda_state *st) {
+    struct tp_tw_shared *e = st->twc;
+    if (!e) {
+        tp_pow2 t[4] = {st->tcw, st->tcwi, st->trt, st->trti};
+        tp_tw_free(t);
+        return;
+    }
+    pthread_mutex_lock(&tp_tw_lock);
+    if (--e->refs == 0) {
+        struct tp_tw_shared **pp = &tp_tw_list;
+        while (*pp != e) pp = &(*pp)->next;
+        *pp = e->next;
+        tp_tw_free(e->t);
+        free(e);
+    }
+    pthread_mutex_unlock(&tp_tw_lock);
+    st->twc = NULL;
+}
+
 // Roots and tables for the two-prime transform; G0 already set (low group 2^G0, top 2^(m-G0)).
 static void tp_setup(cuda_state *st) {
     const uint32_t ps[2] = {TP_P0, TP_P1};
@@ -975,11 +1018,39 @@ static void tp_setup(cuda_state *st) {
     size_t bytes = (size_t)2 * 8 * (2 * (size_t)Pm + (r > 1 ? 2 * (size_t)P : 0));
     int full = (int)env_u32("KITE_CUDA_TWFULL", bytes <= 0.6 * l2);
     tp_layout lay = {S, Q, Pm, hf};
-    tp_pow2_tables(bw[0], bs[0], Pm, full, Pm, tp_col_exp, &lay, &st->tcw);
-    tp_pow2_tables(bw[1], bs[1], Pm, full, Pm, tp_col_exp, &lay, &st->tcwi);
-    if (r > 1) {
-        tp_pow2_tables(bw[2], bs[0], P, full, P, tp_radix_exp, &lay, &st->trt);
-        tp_pow2_tables(bw[3], bs[0], P, full, P, tp_radix_exp, &lay, &st->trti);
+    int dev = 0, share = (int)env_u32("KITE_CUDA_SHARETW", 1);
+    cudaGetDevice(&dev);
+    struct tp_tw_shared *e = NULL;
+    if (share) {
+        pthread_mutex_lock(&tp_tw_lock);  // held while building, so a second test waits and shares
+        for (e = tp_tw_list; e; e = e->next)
+            if (e->dev == dev && e->full == full && e->radix == r && e->logm == st->logm &&
+                e->G0 == st->G0)
+                break;
+    }
+    if (!e) {
+        tp_pow2 t[4] = {};
+        tp_pow2_tables(bw[0], bs[0], Pm, full, Pm, tp_col_exp, &lay, &t[0]);
+        tp_pow2_tables(bw[1], bs[1], Pm, full, Pm, tp_col_exp, &lay, &t[1]);
+        if (r > 1) {
+            tp_pow2_tables(bw[2], bs[0], P, full, P, tp_radix_exp, &lay, &t[2]);
+            tp_pow2_tables(bw[3], bs[0], P, full, P, tp_radix_exp, &lay, &t[3]);
+        }
+        if (share) {
+            e = (struct tp_tw_shared *)calloc(1, sizeof *e);
+            e->dev = dev, e->full = full, e->radix = r, e->logm = st->logm, e->G0 = st->G0;
+            for (int i = 0; i < 4; i++) e->t[i] = t[i];
+            e->next = tp_tw_list;
+            tp_tw_list = e;
+        } else {
+            st->tcw = t[0], st->tcwi = t[1], st->trt = t[2], st->trti = t[3];
+        }
+    }
+    if (share) {
+        e->refs++;
+        st->twc = e;
+        st->tcw = e->t[0], st->tcwi = e->t[1], st->trt = e->t[2], st->trti = e->t[3];
+        pthread_mutex_unlock(&tp_tw_lock);
     }
     CK(cudaMalloc(&st->tfreq, (size_t)Q * 4));
     CK(cudaMemcpy(st->tfreq, hf, (size_t)Q * 4, cudaMemcpyHostToDevice));
@@ -1394,12 +1465,7 @@ static void release(cuda_state *st) {
     cudaFree(st->tlti);
     cudaFree(st->tut);
     cudaFree(st->tuti);
-    const tp_pow2 *tabs[4] = {&st->tcw, &st->tcwi, &st->trt, &st->trti};
-    for (int i = 0; i < 4; i++) {
-        cudaFree((void *)tabs[i]->full);
-        cudaFree((void *)tabs[i]->lo);
-        cudaFree((void *)tabs[i]->hi);
-    }
+    if (st->tp) tp_tw_release(st);
     cudaFree(st->tfreq);
     cudaFree(st->done);
     cudaFree(st->ticket);
