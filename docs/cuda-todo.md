@@ -101,7 +101,7 @@ another pass costs nearly as much there.
    tests-at-once rate, which is what production and the benchmark's throughput score run.
 3. [ ] **Rework the carry.** Replace `k_reduce`'s block-to-block chain with a per-block carry whose
    carry-out is added by the next squaring's first pass, so the carry is not a pass of its own.
-   Saves up to 6.4 µs at 1.93M.
+   Saves up to 6.4 µs at 1.93M (5.6 since 7.5).
 4. [ ] **CUDA Graphs.** Under 1 µs a squaring on the 5070 (see 1.2). Only after the above.
 5. [ ] **Persistent kernel.** One launch per squaring with grid-wide syncs. Only if fused passes
    still leave a large floor.
@@ -303,7 +303,7 @@ correctness on the 5070 in orca.
    it, `cudaStreamSynchronize(st->s)`. Small gain, once a test.
    **Needs:** 5070 (correctness with tests at once; the stall shows in a timeline, which needs
    `nsys`, see 1.3).
-5. [ ] **Stateless `k_reduce`.** Same goal as 2.3 by a different route. Today 1 warp of 8 works the
+5. [x] **Stateless `k_reduce`.** Same goal as 2.3 by a different route. Today 1 warp of 8 works the
    `i128` carry loop, `sv` takes 16.9 KB of shared memory, blocks chain through a spin on
    `flags[blk-1] == gen`, and `fold2_warp` divides an `i128` by k. Their prototype: 4 warps,
    `int64` pieces split before multiplying by k, swizzled 8 KB shared memory, a small patch kernel
@@ -311,6 +311,37 @@ correctness on the 5070 in orca.
    on the 5070 (1.1), the largest single-test target we can measure ourselves. Also removes the
    per-launch `gen` that stops graph capture, and the spin that 6.2 suspects in the A4000 hang.
    **Needs:** 5070.
+   Done on branch `cuda-reduce` (2026-12-06), not released. One kernel still, not their two: the
+   time was latency, not arithmetic. ncu at 1.93M: 86 blocks on 48 SMs, 86% of cycles with no
+   eligible warp, the stalls on the load loop's global reads (about 38% of samples) and on
+   barriers while 32 threads ran the i128 carry; skipping the carry, the look-back and fold 2
+   together saved only 1.5 µs. Now: every load of a thread issued before its first CRT; each z cut
+   into np = ceil(60/b) (Goldilocks ceil(64/b)) balanced b-bit pieces, piece i adding to digit
+   j + i, so a digit's sum fits in int64 (k < 2^30); 4 consecutive digits per thread, all 256
+   carrying, carries between threads by warp shuffle; the look-back and the overflow check at
+   lim unchanged in meaning; fold 2 divides by k in three 64-bit steps. Block order and the
+   finished count are two 64-bit device counters that only grow (launch g draws g*nb to
+   g*nb + nb - 1, flags[i] == g + 1), so no kernel argument changes between launches: graph
+   capture no longer blocked by `gen`. The spin on the predecessor block stays (ticket order
+   means it has started). Shared memory 18.7 KB and 48 registers, so 5 blocks an SM as before (a
+   22.7 KB version fitted 4 and ran 4.67M in two waves, +2 µs). Letting each warp finish on its
+   own instead of at a block barrier was 8.4 against 5.6 µs at 1.93M; dropped.
+   kbench `reduce`, µs: 1M 6.02 to 4.71, 1.93M 6.47 to 5.64, 4.67M 8.33 to 7.70.
+   `kite throughput`, orca builds, ABBA, squarings a second:
+
+   | n | one test | best at once |
+   | --- | --- | --- |
+   | 1,000,000 | 50.1k to 53.9k (+7.6%) | 166.6k to 170.7k (7, +2.5%) |
+   | 1,927,265 | 39.5k to 40.9k (+3.5%) | 78.7k to 80.2k (4, +1.9%) |
+   | 3,500,000 | 27.9k to 28.2k (+1.1%) | 39.0k to 39.9k (3, +2.2%) |
+   | 4,666,096 | 22.9k to 23.2k (+1.2%) | 30.5k to 31.1k (2, +1.8%) |
+
+   Release toolchain (CUDA 13.0, sm_120) against the 0.1.28 release, `-gpu-tests`, fresh caches,
+   ABBA, at kite's pick: 1M 166.3k to 169.6k (7, +2.0%), 1.93M 78.6k to 80.1k (4, +1.9%), 4.67M
+   30.5k to 30.8k (2, +1.1%); one test +6.5%, +3.0%, +0.9%. Checked: CUDA ctest 6/6; residues
+   identical to base at 1M, 1.7M, 1.93M, 3.4M, 3.5M, 4.67M, Goldilocks at 1M, 3.5M with
+   G0 = 8, 10 and 12, and 1.93M with `KITE_CUDA_FUSE=0`.
+   **Needs:** 4060 Laptop (3C) for the gain there, against their prototype's.
 6. [ ] **CUDA Graphs.** 4060 under WSL2, one test at n = 1M: 59.4 to 24.2 µs a squaring, 4 at once
    2.5× the tests an hour. That is WSL2 launch cost (their baseline is slower at 1M than at 1.93M);
    on native Linux the 5070 saves under 1 µs a squaring (1.2). Needs 5 first, and 3 for graphs of

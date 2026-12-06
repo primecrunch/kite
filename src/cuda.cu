@@ -544,10 +544,20 @@ __device__ void fold2_warp(uint64_t *r, uint32_t lim, uint32_t M, uint32_t b, ui
     if (t > ((i128)1 << 90) || t < -((i128)1 << 90)) atomicOr(err, 4);
     i128 q = 0, w2 = 0;
     if (lane == 0) {
+        // floor(tv / k): |tv| < 2^118 and k < 2^30 (ctx.c), so three 64-bit divisions of 32-bit
+        // steps do it, where an i128 division is a long software routine
         i128 tv = t * ((i128)1 << d), rr;
-        q = tv / k;
-        rr = tv - q * k;
-        if (rr < 0) {  // floor
+        unsigned __int128 av = tv < 0 ? -(unsigned __int128)tv : (unsigned __int128)tv;
+        uint64_t uk = (uint64_t)k, h = (uint64_t)(av >> 64), l = (uint64_t)av;
+        uint64_t q2 = h / uk, rm = h % uk;
+        uint64_t x1 = (rm << 32) | (l >> 32), q1 = x1 / uk;
+        rm = x1 % uk;
+        uint64_t x0 = (rm << 32) | (l & 0xffffffffu), q0 = x0 / uk;
+        rm = x0 % uk;
+        unsigned __int128 qa = ((unsigned __int128)q2 << 64) | (q1 << 32) | q0;
+        q = tv < 0 ? -(i128)qa : (i128)qa;
+        rr = tv < 0 ? -(i128)rm : (i128)rm;
+        if (rr < 0) {
             rr += k;
             q -= 1;
         }
@@ -608,91 +618,177 @@ __global__ void k_addsub(uint64_t *x, const uint64_t *y, uint32_t Ly, int sub) {
 
 // The product's whole reduction in one kernel: read the product coefficients z (from the two
 // residues, TPIN, or as centred int64), apply fold 1 to them uncarried (it is linear:
-// r = k*Lo + 2^d*H coefficient by coefficient, in 128 bits), carry, then fold 2.
-// Each block carries its CARRY_T chunks locally; a chunk's outgoing carry does not depend on
-// its incoming one (that is added to its first digits, as in k_carry2_fold2), so a block
-// publishes its last carry at once and then waits only for its predecessor's (decoupled
-// look-back). Blocks take their order from *ticket, so the one waited on has already started.
-// flags[i] == gen marks block i's carry ready (gen changes every launch, so no reset).
-template <bool TPIN>
-__global__ void __launch_bounds__(CARRY_NT)
+// r = k*Lo + 2^d*H coefficient by coefficient), carry, then fold 2.
+// k*z takes more than 64 bits, so each z is cut into np balanced b-bit pieces first (red_pieces);
+// piece i of z_j lands on digit j + i. With k < 2^30 (ctx.c) a digit's sum is below
+// np*2^(b-1)*(2^30 + 2^d) + np, so it fits in int64.
+// A block covers RED_T digits, RED_D consecutive ones per thread. Each thread carries its own
+// digits; its outgoing carry does not depend on its incoming one (that is added to its first
+// digits, as in k_carry2_fold2), so the block's last thread publishes the block's carry at once,
+// and only thread 0 waits, for its predecessor block's (decoupled look-back).
+// ctr[0] hands out the block order, so the block waited on has already started; ctr[1] finds the
+// last block to finish, which does fold 2. Neither is ever reset: launch g's blocks draw
+// g*nb to g*nb + nb - 1 from each, and flags[i] == g + 1 marks block i's carry ready. So no
+// argument changes from one launch to the next.
+#define RED_T (CARRY_T * CHUNK)  // digits per block (Lw is a multiple)
+#define RED_N CARRY_NT
+#define RED_D (RED_T / RED_N)  // digits per thread
+#define RED_H 8                // digits below the block whose pieces reach into it (np - 1 <= 5)
+#define RS(e) ((e) + ((e) >> 3))  // shared index, one pad word per 8: RED_D-strided reads
+                                  // conflict 2-way, not 4-way
+static_assert(RED_D == 4, "k_reduce stores RED_D digits as two 16-byte vectors");
+
+// The NP balanced pieces of z: z = p0 + y*2^b with p0 the balanced low digit, then y's pieces,
+// bias = 2^(b-1) in each of y's NP - 2 low digits; the top piece takes what is left (NP*b >= the
+// bits of z, so it is within 2^(b-1) + 1 too).
+template <int NP>
+__device__ __forceinline__ void red_pieces(int64_t z, uint32_t b, int64_t bias, int64_t *p) {
+    const int64_t half = 1ll << (b - 1), mask = (1ll << b) - 1;
+    p[0] = (int64_t)(((uint64_t)z + half) & mask) - half;
+    int64_t y = ((z - p[0]) >> b) + bias;
+#pragma unroll
+    for (int i = 1; i < NP - 1; i++) p[i] = ((y >> ((i - 1) * b)) & mask) - half;
+    p[NP - 1] = y >> ((NP - 2) * b);
+}
+
+template <bool TPIN, int NP>
+__global__ void __launch_bounds__(RED_N, 5)  // 5 blocks an SM: 240 on a 5070, one wave to n = 5M
     k_reduce(const uint32_t *w, const uint64_t *zc, uint32_t P, uint32_t M, uint32_t d, int64_t k,
              uint32_t b, uint64_t *r, uint32_t lim, uint64_t n, uint32_t inv, uint32_t invs,
-             int64_t *bcar, unsigned *flags, unsigned gen, unsigned *ticket, unsigned *done,
-             int *err) {
-    __shared__ i128 sv[CARRY_T * (CHUNK + 1)];
-    __shared__ i128 ccar[CARRY_T], pin;
-    __shared__ unsigned lid;
+             int64_t *bcar, unsigned *flags, unsigned long long *ctr, int *err) {
+    static_assert(NP - 1 <= RED_H, "pieces reach past the digits loaded below the block");
+    __shared__ int64_t zl[RS(RED_H + RED_T)], zh[RS(RED_H + RED_T)], wc[RED_N / 32];
+    __shared__ unsigned long long tk;
     __shared__ bool last;
-    const uint32_t t = threadIdx.x;
-    if (t == 0) lid = atomicAdd(ticket, 1u);
+    const uint32_t t = threadIdx.x, lane = t & 31, nb = gridDim.x;
+    if (t == 0) tk = atomicAdd(&ctr[0], 1ull);
     __syncthreads();
-    const uint32_t blk = lid;
-    const size_t base = (size_t)blk * CARRY_T * CHUNK;
-#define ZC(j) (TPIN ? tp_crt(w, P, (j), inv, invs) : (int64_t)zc[j])
-    for (uint32_t e = t; e < CARRY_T * CHUNK; e += CARRY_NT) {
-        size_t j = base + e;
-        i128 v = 0;
-        if (j < M) v = (i128)k * ZC(j);
-        if (j + M < P) v += (i128)ZC(j + M) * ((i128)1 << d);
-        sv[(e / CHUNK) * (CHUNK + 1) + e % CHUNK] = v;
-    }
-#undef ZC
-    __syncthreads();
-    const i128 half = (i128)1 << (b - 1);
-    if (t < CARRY_T) {
-        i128 c = 0, *p = sv + t * (CHUNK + 1);
-        for (int i = 0; i < CHUNK; i++) {
-            i128 x = p[i] + c;
-            c = (x + half) >> b;
-            p[i] = x - c * ((i128)1 << b);
+    const uint32_t blk = (uint32_t)(tk % nb);
+    const unsigned gen = (unsigned)(tk / nb) + 1;
+    const size_t base = (size_t)blk * RED_T;
+
+    // z_lo = z_j (j < M) and z_hi = z_(j+M) (j + M < P) for the block's digits, at shared
+    // e = RED_H + digit, and in a last round the RED_H digits below the block: every load is
+    // issued before the first CRT needs one
+    uint32_t a[RED_D + 1][4];
+    bool lo_on[RED_D + 1], hi_on[RED_D + 1];
+#pragma unroll
+    for (int q = 0; q <= RED_D; q++) {
+        bool on = q < RED_D || (t < RED_H && blk > 0);
+        size_t j = base + (q < RED_D ? t + q * RED_N : t) - (q < RED_D ? 0 : RED_H);
+        lo_on[q] = on && j < M;
+        hi_on[q] = on && j + M < P;
+        if (TPIN) {
+            a[q][0] = lo_on[q] ? w[j] : 0;
+            a[q][1] = lo_on[q] ? w[P + j] : 0;
+            a[q][2] = hi_on[q] ? w[j + M] : 0;
+            a[q][3] = hi_on[q] ? w[P + j + M] : 0;
         }
-        ccar[t] = c;
+    }
+#pragma unroll
+    for (int q = 0; q <= RED_D; q++) {
+        if (q == RED_D && t >= RED_H) break;
+        size_t j = base + (q < RED_D ? t + q * RED_N : t) - (q < RED_D ? 0 : RED_H);
+        int64_t lo, hi;
+        if (TPIN) {
+            lo = lo_on[q] ? tp_crt(a[q][0], a[q][1], inv, invs) : 0;
+            hi = hi_on[q] ? tp_crt(a[q][2], a[q][3], inv, invs) : 0;
+        } else {
+            lo = lo_on[q] ? (int64_t)zc[j] : 0;
+            hi = hi_on[q] ? (int64_t)zc[j + M] : 0;
+        }
+        uint32_t e = q < RED_D ? RED_H + t + q * RED_N : t;
+        zl[RS(e)] = lo;
+        zh[RS(e)] = hi;
     }
     __syncthreads();
-    if (t == 0) {
-        i128 c = ccar[CARRY_T - 1];
-        bcar[2 * blk] = (int64_t)c;
-        bcar[2 * blk + 1] = (int64_t)(c >> 64);
+
+    // This thread's RED_D digits from the z at them and the NP - 1 below, each cut into pieces
+    // once; u[RED_D..] are the digits above, which only the block's top thread keeps (the check
+    // at lim). Then carried.
+    constexpr int W = RED_D + NP - 1;
+    const int64_t half = 1ll << (b - 1), B = 1ll << b, D2 = 1ll << d;
+    int64_t bias = 0;
+#pragma unroll
+    for (int i = 0; i < NP - 2; i++) bias += 1ll << (i * b + b - 1);
+    const uint32_t m0 = RED_H + t * RED_D - (NP - 1);
+    int64_t u[W];
+#pragma unroll
+    for (int i = 0; i < W; i++) u[i] = 0;
+#pragma unroll
+    for (int v = 0; v < W; v++) {
+        int64_t pl[NP], ph[NP];
+        red_pieces<NP>(zl[RS(m0 + v)], b, bias, pl);
+        red_pieces<NP>(zh[RS(m0 + v)], b, bias, ph);
+#pragma unroll
+        for (int i = 0; i < NP; i++) {
+            int o = v - (NP - 1) + i;
+            if (o >= 0) u[o] += k * pl[i] + D2 * ph[i];
+        }
+    }
+    int64_t c = 0;
+#pragma unroll
+    for (int q = 0; q < RED_D; q++) {
+        int64_t x = u[q] + c;
+        c = (x + half) >> b;
+        u[q] = x - c * B;
+    }
+    int64_t cin = __shfl_up_sync(~0u, c, 1);
+    if (lane == 31) wc[t >> 5] = c;
+    if (t == RED_N - 1) {
+        bcar[blk] = c;
         __threadfence();
         atomicExch(&flags[blk], gen);
-        if (blk == 0) {
-            pin = 0;
-        } else {
-            while (*(volatile unsigned *)&flags[blk - 1] != gen) {
+        if (base + RED_T >= lim) {  // the digits above lim, from the top pieces, must come to 0
+            int64_t nz = 0;
+#pragma unroll
+            for (int q = RED_D; q < W; q++) {
+                int64_t x = u[q] + c;
+                c = (x + half) >> b;
+                nz |= x - c * B;
             }
-            __threadfence();
-            volatile int64_t *pc = bcar + 2 * (blk - 1);
-            pin = ((i128)pc[1] << 64) | (uint64_t)pc[0];
+            if (nz || c) atomicOr(err, 1);  // overflowed lim digits
         }
-        if (base + CARRY_T * CHUNK >= lim && c != 0) atomicOr(err, 1);  // overflowed lim digits
     }
     __syncthreads();
-    if (t < CARRY_T) {  // carry-ins: split into the first digits until small, then add
-        i128 c = t ? ccar[t - 1] : pin, *p = sv + t * (CHUNK + 1);
-        int i = 0;
-        for (; i < 6 && (c > 2 || c < -2); i++) {
-            i128 x = p[i] + c;
+    if (lane) {
+        c = cin;
+    } else if (t) {
+        c = wc[(t >> 5) - 1];
+    } else if (blk == 0) {
+        c = 0;
+    } else {
+        while (*(volatile unsigned *)&flags[blk - 1] != gen) {
+        }
+        __threadfence();
+        c = *(volatile int64_t *)&bcar[blk - 1];
+    }
+    // carry-in: split into the first digits until small, then add
+#pragma unroll
+    for (int q = 0; q < RED_D; q++) {
+        if (q < RED_D - 1 && (c > 2 || c < -2)) {
+            int64_t x = u[q] + c;
             c = (x + half) >> b;
-            p[i] = x - c * ((i128)1 << b);
+            u[q] = x - c * B;
+        } else {
+            if (c > 2 || c < -2) atomicOr(err, 16);
+            u[q] += c;
+            c = 0;
         }
-        if (c > 2 || c < -2) atomicOr(err, 16);
-        p[i] += c;
     }
-    __syncthreads();
-    for (uint32_t e = t; e < CARRY_T * CHUNK; e += CARRY_NT)
-        r[base + e] = (uint64_t)(int64_t)sv[(e / CHUNK) * (CHUNK + 1) + e % CHUNK];
+    ulonglong2 *o = (ulonglong2 *)(r + base + t * RED_D);
+    o[0] = make_ulonglong2((uint64_t)u[0], (uint64_t)u[1]);
+    o[1] = make_ulonglong2((uint64_t)u[2], (uint64_t)u[3]);
+    // The block's last digits are written: count it in ctr[1]; the grid's last block does fold 2.
+    // (Letting each warp finish on its own, counted in shared memory, was slower: 8.4 against
+    // 5.6 us at n = 1.93M on the 5070.)
     __threadfence();
     __syncthreads();
-    if (t == 0) last = atomicAdd(done, 1u) == gridDim.x - 1;
+    if (t == 0) last = atomicAdd(&ctr[1], 1ull) % nb == nb - 1;
     __syncthreads();
     if (last && t < 32) {
         __threadfence();
         fold2_warp(r, lim, M, b, d, n, k, err);
-        if (t == 0) {
-            *done = 0;
-            *ticket = 0;
-        }
     }
 }
 
@@ -709,9 +805,11 @@ typedef struct {
     rdft rw, rwi;
     int64_t *cout, *cout2;
     int *err;
-    unsigned *done;  // k_carry2_fold2's and k_reduce's block counter
-    unsigned *ticket, *flags, gen;  // k_reduce's block order and carry-ready marks
-    int64_t *bcar;                  // k_reduce's block carries (128-bit, as two int64)
+    unsigned *done;              // k_carry2_fold2's block counter
+    unsigned long long *rctr;    // k_reduce's block order and finished-block counters
+    unsigned *flags;             // k_reduce's carry-ready marks
+    int64_t *bcar;               // k_reduce's block carries
+    int np;                      // k_reduce's pieces per coefficient
     // stage groups above the fused low group, lowest first
     uint32_t G0, ngr, glo[8], gG[8], glogC[8];
     int low16;              // k_ntt for the low group (else k_group)
@@ -1258,6 +1356,10 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp) {
         if (st->Lw > st->P) st->Lw = st->P;
         st->nchw = st->Lw / CHUNK;
     }
+    // k_reduce's pieces for a centred coefficient's bits with its sign: |z| < p0*p1/2 < 2^59,
+    // or 2^63; b >= 12, so 3 to 6
+    st->np = (int)(((st->tp ? 60 : 64) + st->b - 1) / st->b);
+    if (st->np < 3) st->np = 3;
     st->pinv = h_pow(st->P, P_MOD - 2);
     st->nt = env_u32("KITE_CUDA_T", 256);
     st->prof = (int)env_u32("KITE_CUDA_PROF", 0);
@@ -1282,11 +1384,11 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp) {
     CK(cudaMalloc(&st->cout2, (size_t)st->nch * 8));
     CK(cudaMalloc(&st->done, sizeof(unsigned)));
     CK(cudaMemset(st->done, 0, sizeof(unsigned)));
-    CK(cudaMalloc(&st->ticket, sizeof(unsigned)));
-    CK(cudaMemset(st->ticket, 0, sizeof(unsigned)));
+    CK(cudaMalloc(&st->rctr, 2 * sizeof(unsigned long long)));
+    CK(cudaMemset(st->rctr, 0, 2 * sizeof(unsigned long long)));
     CK(cudaMalloc(&st->flags, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned)));
     CK(cudaMemset(st->flags, 0, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned)));
-    CK(cudaMalloc(&st->bcar, (size_t)(st->nchw / CARRY_T) * 16));
+    CK(cudaMalloc(&st->bcar, (size_t)(st->nchw / CARRY_T) * 8));
     CK(cudaStreamCreateWithFlags(&st->s, cudaStreamNonBlocking));
     for (int i = 0; i < 2; i++)
         CK(cudaEventCreateWithFlags(&st->pace_ev[i], cudaEventBlockingSync | cudaEventDisableTiming));
@@ -1468,7 +1570,7 @@ static void release(cuda_state *st) {
     if (st->tp) tp_tw_release(st);
     cudaFree(st->tfreq);
     cudaFree(st->done);
-    cudaFree(st->ticket);
+    cudaFree(st->rctr);
     cudaFree(st->flags);
     cudaFree(st->bcar);
     cudaFree(st->err);
@@ -1611,21 +1713,30 @@ static void pace(cuda_state *st) {
     if (st->pace_n > PACE) CK(cudaEventSynchronize(st->pace_ev[st->pace_i]));  // sleeps
 }
 
+template <int NP>
+static void launch_reduce(kite_ctx *ctx, cuda_state *st, uint64_t *z, uint32_t nb) {
+    if (st->tp)
+        k_reduce<true, NP><<<nb, RED_N, 0, st->s>>>(
+            st->wk, NULL, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r, st->Lw, ctx->n,
+            st->crt_inv, st->crt_invs, st->bcar, st->flags, st->rctr, st->err);
+    else
+        k_reduce<false, NP><<<nb, RED_N, 0, st->s>>>(NULL, z, st->P, st->M, st->d,
+                                                     (int64_t)ctx->k, st->b, st->r, st->Lw, ctx->n,
+                                                     0, 0, st->bcar, st->flags, st->rctr, st->err);
+}
+
 // The product is in st->wk (two primes, residues) or x->g (Goldilocks, centred coefficients):
 // one k_reduce writes the reduced digits to st->r, which then becomes x->g.
 static void reduce_product(kite_ctx *ctx, kite_num *x) {
     cuda_state *st = ST(ctx);
     uint64_t *z = (uint64_t *)x->g;
     uint32_t nb = st->nchw / CARRY_T;
-    if (++st->gen == 0) st->gen = 1;
-    if (st->tp)
-        k_reduce<true><<<nb, CARRY_NT, 0, st->s>>>(
-            st->wk, NULL, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r, st->Lw, ctx->n,
-            st->crt_inv, st->crt_invs, st->bcar, st->flags, st->gen, st->ticket, st->done, st->err);
-    else
-        k_reduce<false><<<nb, CARRY_NT, 0, st->s>>>(
-            NULL, z, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r, st->Lw, ctx->n, 0, 0,
-            st->bcar, st->flags, st->gen, st->ticket, st->done, st->err);
+    switch (st->np) {
+    case 3: launch_reduce<3>(ctx, st, z, nb); break;
+    case 4: launch_reduce<4>(ctx, st, z, nb); break;
+    case 5: launch_reduce<5>(ctx, st, z, nb); break;
+    default: launch_reduce<6>(ctx, st, z, nb); break;
+    }
     x->g = st->r;  // swap the result in; the old buffer becomes scratch
     st->r = z;
     pace(st);

@@ -366,12 +366,10 @@ __global__ void k_tp_pmul(uint32_t *x, const uint32_t *y, uint32_t P) {
     x[o] = tp_mont(x[o], y[o], c_tp_p[q], c_tp_pn[q]);
 }
 
-// The signed coefficient at j from its two residues (p0 < p1, so r0 < p1 and
+// The signed coefficient from its two residues (p0 < p1, so r0 < p1 and
 // v = r0 + p0*((r1 - r0)/p0 mod p1) is in [0, p0*p1)), centred.
-__device__ __forceinline__ int64_t tp_crt(const uint32_t *w, uint32_t P, size_t j, uint32_t inv,
-                                          uint32_t invs) {
+__device__ __forceinline__ int64_t tp_crt(uint32_t r0, uint32_t r1, uint32_t inv, uint32_t invs) {
     const uint64_t M = (uint64_t)TP_P0 * TP_P1;
-    uint32_t r0 = w[j], r1 = w[P + j];
     r0 = r0 >= TP_P0 ? r0 - TP_P0 : r0;
     r1 = r1 >= TP_P1 ? r1 - TP_P1 : r1;
     uint32_t h = tp_shoup(r1 - r0 + TP_P1, inv, invs, TP_P1);
