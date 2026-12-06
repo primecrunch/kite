@@ -2077,4 +2077,5 @@ extern "C" const kite_backend_ops kite_cuda_ops = {
     "cuda",           cuda_init,      cuda_free,     cuda_to_digits, cuda_from_digits,
     cuda_square,      cuda_mul,       cuda_mul_small, cuda_num_init, cuda_num_release,
     cuda_copy,        cuda_add,       cuda_sub,      cuda_get_value, cuda_set_value,
+    1,  // exact: the NTT has no round-off
 };

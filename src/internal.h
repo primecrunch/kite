@@ -84,6 +84,9 @@ struct kite_backend_ops {
     // can convert faster than through to_digits/from_digits (which use ctx's FFT layout).
     void (*get_value)(kite_ctx *ctx, const kite_num *x, uint64_t *v);
     void (*set_value)(kite_ctx *ctx, kite_num *x, const uint64_t *v);
+    // 1 for an exact (integer) transform: it never reports round-off, so kite_max_roundoff stays
+    // 0 and callers need keep no copies for a round-off replay.
+    int exact;
 };
 
 extern const kite_backend_ops kite_ref_ops;

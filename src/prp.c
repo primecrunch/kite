@@ -272,6 +272,7 @@ typedef struct {
     kite_num *r, *r2, *c1, *c2, *b;
     double maxround;
     uint32_t careful;  // careful operations done
+    int exact;         // the backend has no round-off (CUDA): no snapshots for a replay
 } prp_state;
 
 static void state_free(prp_state *s) {
@@ -346,7 +347,7 @@ static int over(const prp_state *s) { return kite_max_roundoff(s->ctx) > s->maxr
 static int square_n_checked(prp_state *s, kite_num *x, uint64_t count) {
     uint64_t jb = 0;
     for (uint64_t j = 0; j < count; j++) {
-        if (j % 32 == 0) {
+        if (!s->exact && j % 32 == 0) {
             kite_copy(s->ctx, s->b, x);
             jb = j;
         }
@@ -365,6 +366,7 @@ static int state_new(prp_state *s, uint64_t k, uint64_t n, kite_opts o, double m
     s->ctx = kite_ctx_new(k, n, -1, &o);
     if (!s->ctx) return -1;
     s->maxround = maxround;
+    s->exact = s->ctx->ops->exact;
     // Past the safe-bpw margin (an fft.edge length) check every operation, as PRST does near its
     // FFT limit, so an over-limit one is redone at once; otherwise sample every 4th, enough to
     // spot an FFT length that is too short. Arithmetic errors are caught by Gerbicz either way.
@@ -547,12 +549,13 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
             // replayed from its start (the squarings before it give the same values again) and
             // that squaring done as (x+r)(x-r)+r^2. Only if that is over too does the round fail.
             // Snapshots every SNAP squarings bound a replay to SNAP squarings (a 2 MB copy at 256K
-            // costs ~0.1 ms against ~0.7 ms a squaring).
+            // costs ~0.1 ms against ~0.7 ms a squaring). An exact backend never goes over, so it
+            // takes none: on the GPU each was a copy of the whole number every 32 squarings.
             enum { SNAP = 32 };
             uint64_t ib = i;
             uint32_t pib = pi, pcb = pend.count, jb = 0;
             for (uint32_t j = 0; j < B; j++) {
-                if (j % SNAP == 0) {
+                if (!s.exact && j % SNAP == 0) {
                     kite_copy(s.ctx, s.b, s.x);
                     ib = i;
                     pib = pi;
