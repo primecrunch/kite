@@ -436,7 +436,11 @@ static int write_point(void *arg, uint32_t index, uint64_t iter, const uint64_t 
     }
     j.g.len = (int32_t)(2 * nl);
     while (j.g.len > 0 && j.g.w[j.g.len - 1] == 0) j.g.len--;
-    snprintf(j.path, sizeof j.path, "%s.proof.%u", R->prefix, index);
+    int pl = snprintf(j.path, sizeof j.path, "%s.proof.%u", R->prefix, index);
+    if (pl < 0 || (size_t)pl >= sizeof j.path) {  // a cut-off name would be another file
+        free(j.g.w);
+        return -1;
+    }
     j.iter = (int32_t)iter;
     sess *w = S;
     pthread_mutex_lock(&w->mu);

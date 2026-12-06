@@ -1960,7 +1960,7 @@ extern "C" int kite_cuda_devices(kite_gpu_device *out, int max, const char **why
         memset(d, 0, sizeof *d);
         d->index = i;
         if (cudaGetDeviceProperties(&p, i) != cudaSuccess) continue;
-        snprintf(d->name, sizeof d->name, "%s", p.name);
+        snprintf(d->name, sizeof d->name, "%.127s", p.name);  // a display name: cut to fit
         const unsigned char *u = (const unsigned char *)p.uuid.bytes;
         snprintf(d->uuid, sizeof d->uuid,
                  "GPU-%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", u[0], u[1],

@@ -88,6 +88,12 @@ static int write_all(const char *path, const void *p, size_t n, int sync) {
     return 0;
 }
 
+// path's ".md5" sidecar into out; -1 if it does not fit, so a long path never names the wrong file
+static int md5_path(char *out, size_t n, const char *path) {
+    int r = snprintf(out, n, "%s.md5", path);
+    return r < 0 || (size_t)r >= n ? -1 : 0;
+}
+
 static int write_state(const char *path, int type, uint32_t fingerprint, int32_t iteration,
                        const pp_giant *g, int ng, int sync) {  // file.cpp:198, TaskState::write
     buf b = {0};
@@ -101,8 +107,10 @@ static int write_state(const char *path, int type, uint32_t fingerprint, int32_t
     }
     char hex[33], mpath[4096];
     kite_md5_hex(b.p, b.len, hex);
-    snprintf(mpath, sizeof mpath, "%s.md5", path);
-    int rc = write_all(path, b.p, b.len, sync) || write_all(mpath, hex, 32, sync) ? -1 : 0;
+    int rc = md5_path(mpath, sizeof mpath, path) || write_all(path, b.p, b.len, sync) ||
+                     write_all(mpath, hex, 32, sync)
+                 ? -1
+                 : 0;
     free(b.p);
     return rc;
 }
@@ -139,7 +147,10 @@ int pp_read(const char *path, int type, uint32_t fingerprint, int32_t *iteration
     uint8_t *p = read_file(path, &len);
     if (!p) return -1;
     char mpath[4096];
-    snprintf(mpath, sizeof mpath, "%s.md5", path);
+    if (md5_path(mpath, sizeof mpath, path)) {
+        free(p);
+        return -1;
+    }
     uint8_t *m = read_file(mpath, &mlen);
     if (m) {  // file.cpp:236: a sidecar that is present must match
         char hex[33];
@@ -191,9 +202,8 @@ fail:
 
 static void remove_with_md5(const char *path) {
     char mpath[4096];
-    snprintf(mpath, sizeof mpath, "%s.md5", path);
     remove(path);
-    remove(mpath);
+    if (!md5_path(mpath, sizeof mpath, path)) remove(mpath);
 }
 
 // ---- points -------------------------------------------------------------------
