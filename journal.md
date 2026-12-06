@@ -2676,3 +2676,10 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Release toolchain against 0.1.29 at kite's tests-at-once count: +1.3% at n = 1M, +1.6% at 1.93M, +1.1% at 4.67M. Residues identical at six production sizes, Goldilocks and four forced shapes; CUDA ctest passes.
 - A first prototype that only retyped the two kernels measured +7 to 10% at full load (+9% at 1M, +10% at 4.67M). It left set/get on 64-bit digits, so the first squaring read misplaced digits, the bound check fired (flags 7) and every later squaring worked on garbage. The NTTs do not branch on data, but the measured gain was real: the likely reason is that degenerate data switches fewer bits, so a card at its power limit clocks higher, which fits the gap being mostly at full load (one test +5%, full load +9%). The correct build gains 1 to 2.5%.
 - Blog angle: a GPU benchmark on wrong data can be several percent fast without branching on the data at all, if the card is power-limited; check the result before trusting the time.
+
+## 2026-12-06: kite 0.1.31, unpadded 32-column shared memory and the L2 device fix (branch cuda-small)
+
+- From 3C-714's second review (thread 120, comment 805). The 32-column top group now indexes shared memory without LPAD's pad words (32-bit residues at C = 32 were already free of bank conflicts); C = 16 and the low group keep LPAD. The plain index adds no arithmetic, unlike 0.1.25's swizzle, which the release toolchain compiled slower.
+- `tp_setup` read the L2 size of device 0, not the context's device: wrong table choice only on a machine with two different GPUs. Fixed.
+- Release toolchain against the 0.1.30 release on the 5070, best counts: +2.1% at n = 1M, +2.0% at 1.93M, +3.7% at 4.67M; one test +1.1 to +2.3%. Residues identical to 0.1.30's source at the production sizes, Goldilocks and forced shapes; CUDA ctest 6/6.
+- Measured and not adopted: `tp_mont` in 32-bit pieces (0.6 to 0.8% slower); radix 3 fused at Gu = 7, which the freed shared memory allows (3.3% slower at 7M). The radix loop's uneven rows per thread cannot be evened out for R = 3 or 5 at 16/R butterflies a thread.
