@@ -92,7 +92,7 @@ __device__ __forceinline__ uint32_t tp_twe(uint32_t a, const tp_pow2 &T, int q, 
 }
 
 // signed digit (|d| < p) as a residue in [0, p)
-__device__ __forceinline__ uint32_t tp_from_digit(uint64_t v, uint32_t p) {
+__device__ __forceinline__ uint32_t tp_from_digit(tdig_t v, uint32_t p) {
     int64_t d = (int64_t)v;
     return (uint32_t)(d < 0 ? d + p : d);
 }
@@ -102,7 +102,7 @@ __device__ __forceinline__ uint32_t tp_from_digit(uint64_t v, uint32_t p) {
 // transform reads its input from smt, where k_tp left the radix stage's output, and the inverse
 // leaves its output in smt for k_tp's inverse radix stage; else both use xb (and db) in global.
 template <int G, int C, bool STAGED>
-__device__ __forceinline__ void tp_cols(uint32_t *smt, uint32_t *xb, const uint64_t *db,
+__device__ __forceinline__ void tp_cols(uint32_t *smt, uint32_t *xb, const tdig_t *db,
                                         size_t base0, size_t col, size_t st, const uint2 *tf,
                                         const uint2 *ti, const tp_pow2 &cw, const tp_pow2 &cwi,
                                         const uint32_t *freq, int mode, uint32_t lim, int q,
@@ -258,7 +258,7 @@ __device__ __forceinline__ void tp_dft_odd(uint32_t *a, const tp_rdft &W, int q)
 // memory, and the inverse radix stage (k_tp_radix_inv's) writes the result.
 template <int G, int C, int R>
 __global__ void __launch_bounds__((1 << (G - 4)) * C * R)
-    k_tp(uint32_t *w, const uint64_t *dig, uint32_t P, const uint2 *tf, const uint2 *ti,
+    k_tp(uint32_t *w, const tdig_t *dig, uint32_t P, const uint2 *tf, const uint2 *ti,
          uint32_t tl, tp_pow2 cw, tp_pow2 cwi, const uint32_t *freq, uint32_t S, int mode,
          uint32_t lim, tp_pow2 rt, tp_pow2 rti, tp_rdft W, tp_rdft Wi) {
     constexpr int N = 1 << G, SHW = N * C + N * C / 16;  // shared words per slice
@@ -322,7 +322,7 @@ __global__ void __launch_bounds__((1 << (G - 4)) * C * R)
 // radix stage, forward: R values at stride m2 -> DFT -> twiddle w_P^(t*j) (rt: powers of w_P).
 // dig as for k_tp.
 template <int R>
-__global__ void k_tp_radix_fwd(uint32_t *w, const uint64_t *dig, uint32_t P, uint32_t m2,
+__global__ void k_tp_radix_fwd(uint32_t *w, const tdig_t *dig, uint32_t P, uint32_t m2,
                                tp_pow2 rt, tp_rdft W, uint32_t lim) {
     uint32_t j = blockIdx.x * blockDim.x + threadIdx.x;
     const int q = blockIdx.y;

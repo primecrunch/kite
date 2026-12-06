@@ -350,9 +350,31 @@ correctness on the 5070 in orca.
 7. [ ] **Skip the zero slices on the first forward pass.** Digits above about P/2 are zero, so for
    radix 3 slice 2, and for radix 5 slices 3 and 4, are zero going into `tp_dft_odd`.
    **Needs:** 5070.
-8. [ ] **Digits as 32 bits.** `x->g` and `st->r` are `uint64_t`; with b ≤ 28 an `int32_t` holds a
+8. [x] **Digits as 32 bits.** `x->g` and `st->r` are `uint64_t`; with b ≤ 28 an `int32_t` holds a
    balanced digit, halving the digit buffers' traffic in every pass that touches them.
    **Needs:** 5070.
+   Done on branch `cuda-dig32` (2026-12-06), two-prime path only: Goldilocks uses x->g as its
+   transform buffer as well, so its digits stay 64-bit. `tdig_t` (int32) digits are written by
+   `k_reduce` (one 16-byte store a thread) and read by the first forward pass (`k_tp`, `tp_cols`,
+   `k_tp_radix_fwd`); `mul_small` and add/sub work in 64 bits in `st->t2`, carry there, and
+   narrow back (`k_narrow`); get/set widen and narrow on the host; copies move Lw digits of
+   `dig_bytes`. Orca builds, `kite throughput` ABBA against 0.1.29's source, squarings a second:
+
+   | n | one test | best at once |
+   | --- | --- | --- |
+   | 1,000,000 | 54.0k to 55.3k (+2.4%) | 170.7k to 173.8k (7, +1.8%) |
+   | 1,927,265 | 40.8k to 42.0k (+2.9%) | 80.2k to 81.4k (4, +1.5%) |
+   | 3,500,000 | 28.2k to 28.7k (+1.6%) | 39.9k to 40.3k (3, +1.0%) |
+   | 4,666,096 | 23.2k to 23.4k (+0.7%) | 31.1k to 31.9k (2, +2.5%) |
+
+   Release toolchain (CUDA 13.0, sm_120) against the 0.1.29 release, `-gpu-tests`, fresh caches,
+   ABBA, at kite's pick: 1M 170.8k to 173.1k (7, +1.3%), 1.93M 79.9k to 81.2k (4, +1.6%), 4.67M
+   30.8k to 31.2k (2, +1.1%); one test −0.2%, +1.1%, +1.7%. Checked: CUDA ctest 6/6; residues
+   identical to 0.1.29 at 1M, 1.7M, 1.93M, 3.4M, 3.5M, 4.67M, Goldilocks at 1M, 3.5M with
+   G0 = 8, 10 and 12, and 1.93M with `KITE_CUDA_FUSE=0`.
+   A first prototype that changed only the two kernels measured +7 to 10% at full load. It left
+   the host's digits 64-bit, tripped the bound check (flags 7) and ran on garbage: time a build
+   only once its residue is right.
 9. [ ] **TP_P0 = 975175681** (465·2^21 + 1, prime, < 2^30, radix 3 and 5 roots): +10.7% CRT range
    for every radix, so each b step reaches a higher n. 880803841's 2^23 is unused (logm ≤ 21).
    For radix 1 only, {998244353, 1004535809} gives +20.6%.
