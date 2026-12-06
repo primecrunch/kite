@@ -305,6 +305,29 @@ correctness on the 5070 in orca.
     Gu = 7. Overlaps with 3.1, which is the bigger change.
     **Needs:** 4090 or 5090 (5.4); on the 5070 only a check that it costs nothing.
 
+## 8. Release toolchain
+
+1. [ ] **Build releases with CUDA 13.1 instead of 12.8?** Same source (0.1.26), same release
+   build (`tools/build-linux-cuda.sh`, Ubuntu 22.04, static runtime) but the
+   `nvidia/cuda:13.1.0-devel-ubuntu22.04` image, sm_120 only, against the 0.1.26 release, ABBA
+   `-gpu-tests` on the 5070, squarings a second:
+
+   | n | one test | best at once |
+   | --- | --- | --- |
+   | 1,000,000 | 46.9k to 51.0k (+8.7%) | 157.6k to 164.9k (7, +4.6%) |
+   | 1,927,265 | 37.9k to 40.1k (+5.7%) | 73.3k to 77.4k (4, +5.6%) |
+   | 4,666,096 | 20.9k to 22.5k (+7.5%) | 26.5k to 28.6k (2, +8.1%) |
+
+   The cost: CUDA 13 needs NVIDIA driver 580 or newer (12.8 needs 570). With an older driver
+   the runtime reports an insufficient driver, `-gpu-info` exits 1 and the client runs CPU work
+   only. On 2026-12-06, 18 of the 20 CUDA machines reporting to primecrunch had a driver for
+   CUDA 13.0 or newer; two did not (12.2 on an RTX 4070 SUPER, 12.8 on an A100). nvcc 13.1 still
+   builds sm_75 (RTX 20 series) and up, so the GPU list is unchanged. Options: switch (those
+   two need a driver update), ship both builds and let the client pick by driver version (about
+   19 MB more in the Linux client), or stay. Andy's call. Not yet checked: the gain on other
+   cards (needs 3C-714), and a full seven-architecture 13.1 build.
+   **Needs:** 5070 (done); other cards via 3C-714.
+
 ## Outside kite (primecrunch)
 
 These distort the GPU numbers but are fixed in primecrunch, not here.

@@ -2636,3 +2636,8 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Separately, the 13.1 build of unchanged 0.1.24 source is 8 to 9% faster than the 0.1.24 release (79.7k against 73.2k squarings a second, 1.93M four at once). Releases use CUDA 12.8 so they run on driver 570 or newer; CUDA 13 needs 580. Being looked at.
 - 0.1.26 restores 0.1.24's CUDA source exactly. `tools/build-linux-cuda.sh` takes `KITE_CUDA_SMS` so the release toolchain's code for one card can be built on the Mac (orca has no Docker) and timed before a release; cuda-workflow.md now says to, and to time the release binary against the previous one before embedding.
 - Blog angle: the benchmark you trust measures your build, not the user's. Two CUDA compilers (12.8 and 13.1) disagreed on the sign of a change and differed by 8% on unchanged code.
+
+## 2026-12-06: CUDA 13.1 release build measured
+
+- 0.1.26 built exactly as a release but with the CUDA 13.1 image (sm_120 only, on the Mac in Docker, 6 minutes emulated) against the 0.1.26 release on the 5070: best tests at once +4.6% at 1M, +5.6% at 1.93M, +8.1% at 4.67M; one test +6 to 9%. Same residue. Somewhat less than orca's native 13.1 builds (+8 to 9%), still the largest single gain on the list.
+- Cost: driver 580 or newer. Of the 20 CUDA machines reporting to primecrunch, two have older drivers (CUDA 12.2 and 12.8). On those a 13.x build fails cleanly (insufficient driver, no GPU work, CPU work carries on). Options in cuda-todo 8.1; Andy's call.
