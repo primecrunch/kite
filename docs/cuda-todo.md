@@ -232,6 +232,20 @@ correctness on the 5070 in orca.
    explain the A4000 (4 MB L2 already gets factored tables).
    **Needs:** 4060 Laptop (3C) for the gain; 5070 to see whether 1.93M at 4 at once or 4.67M at
    2 already spills its 48 MB.
+   Checked 2026-12-06 on the 5070, 0.1.27, `-gpu-tests` with `KITE_CUDA_TWFULL` 1 (the default
+   here) and 0, ABBA, squarings a second by tests at once:
+
+   | n | full tables | factored tables |
+   | --- | --- | --- |
+   | 1,927,265 | 39.1k, 61.5k, 75.5k, **79.2k**, 76.8k, 65.6k | 36.0k, 55.9k, 68.3k, 70.8k, 71.1k, 71.1k |
+   | 3,500,000 | 27.9k, **37.7k**, 33.1k, 30.1k | 25.4k, 34.5k, **35.3k**, 34.8k, 34.4k |
+   | 4,666,096 | 22.7k, **28.8k**, 22.1k, 21.0k | 19.9k, 27.0k, **27.2k**, 26.5k |
+
+   Full tables are 9 to 14% faster for one test, but each test past the best count costs
+   throughput, while factored tables hold flat: the tables crowd L2 on the 5070 too. Sharing one
+   copy should give full-table speed with the flat curve. Scaling the factored curve by the
+   single-test ratio suggests +7% at 4.67M, +2 to 3% at 3.5M, nothing at 1.93M (n = 1M was 166.5k
+   full against 150.4k factored at 7, no fall-off within the counts measured).
 2. [ ] **`LPAD` gives 32-bit shared memory a 2-way bank conflict.** One pad word per 16 suits
    64-bit Goldilocks words; on `uint32_t` with C = 32, c = 0 and c = 31 land on the same bank.
    Shipped in 0.1.25 (2026-12-06), reverted in 0.1.26 (see below): no pad words in the two-prime path; the plain
@@ -265,10 +279,15 @@ correctness on the 5070 in orca.
    `k_tp` (`cuobjdump -sass`) with 13.1's, and time a 12.8 build (the release toolchain, see
    cuda-workflow.md step 8) of every variant, not only 13.1 builds.
    **Needs:** 5070 with the release toolchain; then 4060 Laptop (3C) for the gain there.
-3. [ ] **Drop the SNAP copies on an exact backend.** `prp.c` copies x every 32 squarings for a
+3. [x] **Drop the SNAP copies on an exact backend.** `prp.c` copies x every 32 squarings for a
    round-off replay; the NTT backends never report round-off, so the copy is dead work (up to 3 MB
    D2D each time, a few percent). Also unblocks graphs over several squarings (6).
    **Needs:** 5070.
+   Done on branch `cuda-nosnap` (2026-12-06), not released: no measurable gain. `-gpu-tests` times
+   bare squarings and cannot see it, so whole tests were timed: 4 kite-prst tests at once through
+   a host at n = 1.93M with `-proof save 512`, release toolchain, ABBA: 104.05 s against 104.3 s
+   for 0.1.27, residues identical. A 1.5 MB copy every 32 squarings is under 1%, not the review's
+   few percent. Goes out with the next change that does pay.
 4. [ ] **Context setup stalls every other test.** `kite_ctx_new` uploads `c_tp_*` with
    `cudaMemcpyToSymbol`, does its copies and memsets on the legacy stream, and ends with
    `cudaDeviceSynchronize()`, so each new test in a host briefly stops the others (and would break
