@@ -3,6 +3,7 @@
 Open work on the CUDA backend (`src/cuda.cu`, `src/cuda_tp.cuh`) and the kite-prst GPU host, from
 3C-714's GPU benchmark runs on primecrunch (runs 62 to 66, RTX 3090, 4090, 5090, A4000, 4060
 Laptop) and run 61 on the RTX 5070, as of kite 0.1.19. Forum thread: primecrunch.com/forum/threads/120.
+How a change gets built, measured, checked and released: [cuda-workflow.md](cuda-workflow.md).
 
 ## What the runs show
 
