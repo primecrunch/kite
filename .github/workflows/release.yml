@@ -1,4 +1,4 @@
-name: release
+name: Release from version tag
 
 # Push a tag vX.Y.Z (matching KITE_VERSION in include/kite.h) to build and test kite on an M1
 # runner, build the Linux GPU kite-prst, and publish a GitHub release with:
@@ -21,6 +21,7 @@ permissions:
 
 jobs:
   linux-cuda:
+    name: Linux CUDA build and package
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -39,6 +40,7 @@ jobs:
           path: dist/*.tar.gz
 
   release:
+    name: macOS build and test, publish release
     needs: linux-cuda
     runs-on: macos-15
     steps:

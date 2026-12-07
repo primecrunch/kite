@@ -164,7 +164,7 @@ git commit -am "kite 0.1.N: ..."          # on the branch; summary lines as in e
 git checkout main && git merge --ff-only BRANCH
 git tag -a v0.1.N -m "kite 0.1.N"
 git push origin main && git push origin v0.1.N
-gh run list --limit 3                      # release and ci for the tag
+gh run list --limit 3                      # "Release from version tag" and the tests
 gh release view v0.1.N                     # once release.yml has finished: four assets
 ```
 

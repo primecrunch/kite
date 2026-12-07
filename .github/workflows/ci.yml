@@ -1,4 +1,4 @@
-name: ci
+name: Test on macOS, build for Linux CUDA
 
 # Build and test on GitHub's Apple Silicon runners (macOS 15 and 26): an older chip and
 # older macOS than the M4 / macOS 27 machines kite is developed on. Correctness only; the
@@ -9,6 +9,7 @@ on:
 
 jobs:
   test:
+    name: macOS (${{ matrix.os }}) build and test
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +30,7 @@ jobs:
   # run on a machine with one; this checks that it builds, asks the system for nothing beyond libc
   # and libm, and carries code for every GPU it lists (tools/build-linux-cuda.sh does the checks).
   linux-cuda:
+    name: Linux CUDA build check
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
