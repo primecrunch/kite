@@ -7,8 +7,8 @@
 #   sh kite-bench.sh [PATH_TO_PRST]
 #
 # The released copy of this script is stamped with its kite version and the SHA-256 of that
-# release's tarball (.github/workflows/release.yml); it downloads the tarball, checks it and
-# runs the kite-prst inside. A kite-prst next to the script is used instead, for testing a
+# release's tarball (.github/workflows/release-from-version-tag.yml); it downloads the tarball,
+# checks it and runs the kite-prst inside. A kite-prst next to the script is used instead, for testing a
 # local build. PRST 14.0 is downloaded from its GitHub release (patnashev/prst) and checked the
 # same way, unless a path to a prst is given. Nothing is installed or left behind: everything happens in a temporary directory that
 # is removed at the end. The report names the chip, core counts, memory, macOS version and

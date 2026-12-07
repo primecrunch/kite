@@ -154,9 +154,9 @@ Rerun 1 on the final build if the code changed after an earlier run.
 
 ## 8. Release
 
-kite releases are a version-bump commit on `main` and a tag; the tag starts `release.yml`, which
-builds the macOS arm64 and Linux CUDA tarballs, `SHA256SUMS` and `kite-bench.sh` and publishes
-the GitHub release.
+kite releases are a version-bump commit on `main` and a tag; the tag starts
+`.github/workflows/release-from-version-tag.yml`, which builds the macOS arm64 and Linux CUDA
+tarballs, `SHA256SUMS` and `kite-bench.sh` and publishes the GitHub release.
 
 ```sh
 # include/kite.h: #define KITE_VERSION "0.1.N"
@@ -165,7 +165,7 @@ git checkout main && git merge --ff-only BRANCH
 git tag -a v0.1.N -m "kite 0.1.N"
 git push origin main && git push origin v0.1.N
 gh run list --limit 3                      # "Release from version tag" and the tests
-gh release view v0.1.N                     # once release.yml has finished: four assets
+gh release view v0.1.N                     # once the release workflow has finished: four assets
 ```
 
 Before embedding, time the release's `kite-prst` (from `kite-0.1.N-linux-amd64-cuda.tar.gz`,
