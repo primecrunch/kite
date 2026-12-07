@@ -2239,7 +2239,9 @@ static double conc_rate(uint64_t k, uint64_t n, int c, uint64_t iters) {
     double rate = 0;
     if (made == c) {
         for (int i = 0; i < c; i++) {
-            args[i] = (conc_arg){ctxs[i], iters, &start};
+            args[i].ctx = ctxs[i];  // no compound literal: MSVC compiles this file's host code as C++
+            args[i].iters = iters;
+            args[i].start = &start;
             pthread_create(&th[i], NULL, conc_run, &args[i]);
         }
         struct timespec t0, t1;
