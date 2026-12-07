@@ -81,6 +81,13 @@ if(WIN32)
                                             _USE_MATH_DEFINES)
   # complex products inline, not through compiler-rt's __muldc3, which clang-cl doesn't link
   set_source_files_properties(src/ref_fft.c PROPERTIES COMPILE_OPTIONS "/clang:-fcx-limited-range")
+  # 128-bit division and conversion (__udivti3 and co.) live in clang's compiler-rt builtins,
+  # which clang-cl does not link by itself
+  execute_process(COMMAND ${CMAKE_C_COMPILER} /clang:-print-resource-dir
+                  OUTPUT_VARIABLE KITE_CLANG_RES OUTPUT_STRIP_TRAILING_WHITESPACE)
+  find_library(KITE_CLANG_BUILTINS clang_rt.builtins-x86_64 PATHS "${KITE_CLANG_RES}/lib/windows"
+               NO_DEFAULT_PATH REQUIRED)
+  target_link_libraries(kitelib PUBLIC ${KITE_CLANG_BUILTINS})
 else()
   find_package(Threads REQUIRED)
   target_link_libraries(kitelib PUBLIC Threads::Threads m)
