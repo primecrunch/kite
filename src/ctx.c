@@ -8,12 +8,21 @@
 
 void *kite_alloc(size_t bytes) {
     void *p = NULL;
+#ifdef _WIN32
+    p = _aligned_malloc(bytes ? bytes : 128, 128);
+    if (!p) return NULL;
+#else
     if (posix_memalign(&p, 128, bytes ? bytes : 128)) return NULL;
+#endif
     memset(p, 0, bytes);
     return p;
 }
 
+#ifdef _WIN32
+void kite_free_aligned(void *p) { _aligned_free(p); }  // free() can't take _aligned_malloc's memory
+#else
 void kite_free_aligned(void *p) { free(p); }
+#endif
 
 #ifndef __APPLE__
 // x = q/2 + r, |r| <= 1/4: rotate by q quarter turns

@@ -1062,6 +1062,15 @@ static int host_main(const char *path) {
     strcpy(sa.sun_path, path);
     int lfd = (int)socket(AF_UNIX, SOCK_STREAM, 0);
     if (lfd < 0 || bind(lfd, (struct sockaddr *)&sa, sizeof sa) || listen(lfd, 64)) return 2;
+    // <socket>.pid: this host's process id, for a client that has to stop a stuck host and cannot
+    // find it by its command line (Windows has no /proc)
+    char pidpath[1100];
+    snprintf(pidpath, sizeof pidpath, "%s.pid", path);
+    FILE *pf = fopen(pidpath, "w");
+    if (pf) {
+        fprintf(pf, "%d\n", (int)getpid());
+        fclose(pf);
+    }
     host_idle_since = now();
     int orphaned = 0;
     for (;;) {
@@ -1091,6 +1100,7 @@ static int host_main(const char *path) {
         pthread_detach(th);
     }
     remove(path);
+    remove(pidpath);
     sock_close(lfd);
     if (orphaned) _exit(0);  // the stuck threads would hold up an ordinary exit
     return 0;

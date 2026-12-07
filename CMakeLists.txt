@@ -76,7 +76,11 @@ add_library(kitelib STATIC ${KITE_SOURCES})
 target_include_directories(kitelib PUBLIC include PRIVATE src)
 set_target_properties(kitelib PROPERTIES OUTPUT_NAME kite)
 if(WIN32)
-  target_compile_definitions(kitelib PUBLIC _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+  # _USE_MATH_DEFINES: M_PI and friends, which the Windows <math.h> only gives on request
+  target_compile_definitions(kitelib PUBLIC _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS
+                                            _USE_MATH_DEFINES)
+  # complex products inline, not through compiler-rt's __muldc3, which clang-cl doesn't link
+  set_source_files_properties(src/ref_fft.c PROPERTIES COMPILE_OPTIONS "/clang:-fcx-limited-range")
 else()
   find_package(Threads REQUIRED)
   target_link_libraries(kitelib PUBLIC Threads::Threads m)

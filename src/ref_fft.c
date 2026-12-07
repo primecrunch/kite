@@ -3,12 +3,21 @@
 // for the assembly backends.
 #include "internal.h"
 
-#include <complex.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _MSC_VER
+// clang-cl: the compiler has C99 complex numbers, but the Windows <complex.h> describes a struct
+// instead, so the type and the three operations used here come from clang directly
+typedef double _Complex cplx;
+#define I (__extension__ 1.0i)
+#define conj __builtin_conj
+#define creal __builtin_creal
+#else
+#include <complex.h>
 typedef double complex cplx;
+#endif
 
 typedef struct {
     cplx *tw;   // tw[j] = exp(-2*pi*i*j/L)
