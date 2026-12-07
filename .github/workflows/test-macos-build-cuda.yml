@@ -1,4 +1,4 @@
-name: Test on macOS, build for Linux CUDA
+name: Test on macOS, build for Linux and Windows CUDA
 
 # Build and test on GitHub's Apple Silicon runners (macOS 15 and 26): an older chip and
 # older macOS than the M4 / macOS 27 machines kite is developed on. Correctness only; the
@@ -38,3 +38,17 @@ jobs:
         run: tools/build-linux-cuda.sh
       - name: Runs
         run: build-linux-cuda/kite-prst -v
+
+  # The Windows x86-64 GPU build, as the release makes it: like the Linux one, built and checked
+  # here (no runtime DLLs, code for every GPU listed) and tested on a machine with a GPU.
+  windows-cuda:
+    name: Windows CUDA build check
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and check
+        shell: pwsh
+        run: tools/build-windows-cuda.ps1
+      - name: Runs
+        shell: pwsh
+        run: build-windows-cuda/kite-prst.exe -v

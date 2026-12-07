@@ -11,7 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+
+#include "plat.h"
 
 #include "internal.h"
 #include "md5.h"
@@ -79,9 +80,9 @@ static int write_all(const char *path, const void *p, size_t n, int sync) {
     FILE *f = fopen(tmp, "wb");
     if (!f) return -1;
     int ok = fwrite(p, 1, n, f) == n;
-    ok &= fflush(f) == 0 && (!sync || fsync(fileno(f)) == 0);
+    ok &= fflush(f) == 0 && (!sync || plat_fsync(f) == 0);
     ok &= fclose(f) == 0;
-    if (!ok || rename(tmp, path) != 0) {
+    if (!ok || plat_replace(tmp, path) != 0) {
         remove(tmp);
         return -1;
     }

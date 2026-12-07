@@ -34,13 +34,13 @@
 // caller's Gerbicz check like any other error.
 #include <cuda_runtime.h>
 #include <math.h>
-#include <pthread.h>
 #include <time.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
+
+#include "plat.h"
 
 extern "C" {
 #include "internal.h"
@@ -49,8 +49,46 @@ extern "C" {
 typedef int32_t tdig_t;
 }
 
-typedef unsigned __int128 u128;
-typedef __int128 i128;
+// No __int128 here: MSVC, the host compiler nvcc uses on Windows, has no such type. Fold 2's
+// signed 128-bit values are two 64-bit halves (s128), and the host's few 128-bit sums and
+// products are spelled out in 64-bit words.
+struct s128 {
+    uint64_t lo;
+    int64_t hi;
+};
+__host__ __device__ static inline s128 s128_of(int64_t v) { return {(uint64_t)v, v >> 63}; }
+__host__ __device__ static inline s128 s128_add(s128 a, s128 b) {
+    uint64_t lo = a.lo + b.lo;
+    return {lo, (int64_t)((uint64_t)a.hi + (uint64_t)b.hi + (lo < a.lo))};
+}
+__host__ __device__ static inline s128 s128_neg(s128 a) {
+    uint64_t lo = ~a.lo + 1;
+    return {lo, (int64_t)(~(uint64_t)a.hi + (lo == 0))};
+}
+// a * 2^s, s < 128, bits past the top dropped
+__host__ __device__ static inline s128 s128_shl(s128 a, uint32_t s) {
+    if (s == 0) return a;
+    if (s >= 64) return {0, (int64_t)(a.lo << (s - 64))};
+    return {a.lo << s, (int64_t)(((uint64_t)a.hi << s) | (a.lo >> (64 - s)))};
+}
+// floor(a / 2^s), s < 128
+__host__ __device__ static inline s128 s128_sar(s128 a, uint32_t s) {
+    if (s == 0) return a;
+    if (s >= 64) return {(uint64_t)(a.hi >> (s - 64)), a.hi >> 63};
+    return {(a.lo >> s) | ((uint64_t)a.hi << (64 - s)), a.hi >> s};
+}
+__host__ __device__ static inline bool s128_lt(s128 a, s128 b) {
+    return a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo);
+}
+
+// a*b as hi:lo, from 32-bit pieces (host setup only)
+static inline void mul_64x64(uint64_t a, uint64_t b, uint64_t *hi, uint64_t *lo) {
+    uint64_t a0 = (uint32_t)a, a1 = a >> 32, b0 = (uint32_t)b, b1 = b >> 32;
+    uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+    uint64_t mid = (p00 >> 32) + (uint32_t)p01 + (uint32_t)p10;
+    *lo = (mid << 32) | (uint32_t)p00;
+    *hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+}
 
 #define CK(x)                                                                                \
     do {                                                                                     \
@@ -98,7 +136,21 @@ __device__ __forceinline__ uint64_t from_field(uint64_t v) {
     return v > P_MOD / 2 ? v - P_MOD : v;  // as int64: v - p
 }
 
-static uint64_t h_mul(uint64_t a, uint64_t b) { return (uint64_t)(((u128)a * b) % P_MOD); }
+// a*b mod p for a, b < p: 2^64 = 2^32 - 1 and 2^96 = -1 (mod p), so hi:lo reduces with two
+// 64-bit steps, then once more below p
+static uint64_t h_mul(uint64_t a, uint64_t b) {
+    uint64_t hi, lo;
+    mul_64x64(a, b, &hi, &lo);
+    const uint64_t eps = 0xffffffffull;  // 2^64 mod p
+    uint64_t hh = hi >> 32, hl = hi & eps;
+    uint64_t t0 = lo - hh;
+    if (lo < hh) t0 -= eps;  // borrowed 2^64
+    uint64_t t1 = hl * eps, t2 = t0 + t1;
+    if (t2 < t0) t2 += eps;  // carried 2^64
+    return t2 >= P_MOD ? t2 - P_MOD : t2;
+}
+static uint64_t h_add(uint64_t a, uint64_t b) { return a >= P_MOD - b ? a - (P_MOD - b) : a + b; }
+static uint64_t h_sub(uint64_t a, uint64_t b) { return a >= b ? a - b : a + (P_MOD - b); }
 static uint64_t h_pow(uint64_t a, uint64_t e) {
     uint64_t r = 1;
     while (e) {
@@ -543,41 +595,45 @@ __device__ void fold2_warp(T *r, uint32_t lim, uint32_t M, uint32_t b, uint32_t 
     if (lane >= TOPD && v) atomicOr(err, 2);  // the bound analysis is wrong
     __syncwarp();
     if (lane < TOPD && M + lane < lim) r[M + lane] = 0;
-    i128 t = 0;
-    for (int i = TOPD - 1; i >= 0; i--) t = t * ((i128)1 << b) + __shfl_sync(~0u, v, i);
-    if (t > ((i128)1 << 90) || t < -((i128)1 << 90)) atomicOr(err, 4);
-    i128 q = 0, w2 = 0;
+    s128 t = s128_of(0);
+    for (int i = TOPD - 1; i >= 0; i--) t = s128_add(s128_shl(t, b), s128_of(__shfl_sync(~0u, v, i)));
+    const s128 top = {0, 1ll << 26}, bottom = {0, -(1ll << 26)};  // +-2^90
+    if (s128_lt(top, t) || s128_lt(t, bottom)) atomicOr(err, 4);
+    s128 q = s128_of(0);
+    int64_t w2 = 0;
     if (lane == 0) {
         // floor(tv / k): |tv| < 2^118 and k < 2^30 (ctx.c), so three 64-bit divisions of 32-bit
-        // steps do it, where an i128 division is a long software routine
-        i128 tv = t * ((i128)1 << d), rr;
-        unsigned __int128 av = tv < 0 ? -(unsigned __int128)tv : (unsigned __int128)tv;
-        uint64_t uk = (uint64_t)k, h = (uint64_t)(av >> 64), l = (uint64_t)av;
+        // steps do it
+        s128 tv = s128_shl(t, d);
+        bool neg = tv.hi < 0;
+        s128 av = neg ? s128_neg(tv) : tv;
+        uint64_t uk = (uint64_t)k, h = (uint64_t)av.hi, l = av.lo;
         uint64_t q2 = h / uk, rm = h % uk;
         uint64_t x1 = (rm << 32) | (l >> 32), q1 = x1 / uk;
         rm = x1 % uk;
         uint64_t x0 = (rm << 32) | (l & 0xffffffffu), q0 = x0 / uk;
         rm = x0 % uk;
-        unsigned __int128 qa = ((unsigned __int128)q2 << 64) | (q1 << 32) | q0;
-        q = tv < 0 ? -(i128)qa : (i128)qa;
-        rr = tv < 0 ? -(i128)rm : (i128)rm;
+        s128 qa = {(q1 << 32) | q0, (int64_t)q2};
+        q = neg ? s128_neg(qa) : qa;
+        int64_t rr = neg ? -(int64_t)rm : (int64_t)rm;
         if (rr < 0) {
             rr += k;
-            q -= 1;
+            q = s128_add(q, s128_of(-1));
         }
-        w2 = rr * ((i128)1 << (n % b));
+        w2 = rr << (n % b);  // rr < k < 2^30 and n mod b < 28: below 2^58
     }
-    int64_t qh = __shfl_sync(~0u, (int64_t)(q >> 64), 0), ql = __shfl_sync(~0u, (int64_t)q, 0);
-    int64_t wh = __shfl_sync(~0u, (int64_t)(w2 >> 64), 0), wl = __shfl_sync(~0u, (int64_t)w2, 0);
+    int64_t qh = __shfl_sync(~0u, q.hi, 0), ql = __shfl_sync(~0u, (int64_t)q.lo, 0);
+    int64_t wl = __shfl_sync(~0u, w2, 0);
     __syncwarp();  // the zeroing above lands before the adds below
-    uint32_t K = 120 / b, i = lane & 15;  // pieces per value, within i128 with the bias
+    uint32_t K = 120 / b, i = lane & 15;  // pieces per value, within 128 bits with the bias
     if (i >= K) return;
-    i128 val = lane < 16 ? ((i128)qh << 64) | (uint64_t)ql : ((i128)wh << 64) | (uint64_t)wl;
-    i128 bias = 0;  // 2^(b-1) in each of the K digits, so every piece comes out balanced
-    for (uint32_t j = 0; j < K; j++) bias += (i128)1 << (b * j + b - 1);
-    i128 u = val + bias;
-    if (i == 0 && (u < 0 || (u >> (b * K)) != 0)) atomicOr(err, 8);
-    int64_t piece = (int64_t)((u >> (b * i)) & (((i128)1 << b) - 1)) - (1ll << (b - 1));
+    s128 val = lane < 16 ? s128{(uint64_t)ql, qh} : s128_of(wl);
+    s128 bias = s128_of(0);  // 2^(b-1) in each of the K digits, so every piece comes out balanced
+    for (uint32_t j = 0; j < K; j++) bias = s128_add(bias, s128_shl(s128_of(1), b * j + b - 1));
+    s128 u = s128_add(val, bias);
+    s128 above = s128_sar(u, b * K);
+    if (i == 0 && (u.hi < 0 || above.lo || above.hi)) atomicOr(err, 8);
+    int64_t piece = (int64_t)(s128_sar(u, b * i).lo & ((1ull << b) - 1)) - (1ll << (b - 1));
     uint32_t at = lane < 16 ? i : (uint32_t)(n / b) + i;
     if (piece && at < lim) r[at] = (T)((int64_t)r[at] + piece);
 }
@@ -873,7 +929,14 @@ static void prof_mark(cuda_state *st, int i) {
 
 #define ST(ctx) ((cuda_state *)(ctx)->bk)
 
-static int ilog2(uint64_t v) { return 63 - __builtin_clzll(v); }
+static int ilog2(uint64_t v) {
+    int r = -1;
+    while (v) {
+        v >>= 1;
+        r++;
+    }
+    return r;
+}
 
 static uint32_t env_u32(const char *name, uint32_t def) {
     const char *s = getenv(name);
@@ -1295,8 +1358,8 @@ static int gold_setup(cuda_state *st) {
             rdft *W[2] = {&st->rw, &st->rwi};
             for (int f = 0; f < 2; f++) {
                 uint64_t a = W[f]->w[e], b = W[f]->w[(r - e) % r];
-                W[f]->c[e] = h_mul((uint64_t)(((u128)a + b) % P_MOD), inv2);
-                W[f]->e[e] = h_mul((uint64_t)(((u128)a + P_MOD - b) % P_MOD), inv2);
+                W[f]->c[e] = h_mul(h_add(a, b), inv2);
+                W[f]->e[e] = h_mul(h_sub(a, b), inv2);
             }
         }
         uint64_t *ht = (uint64_t *)malloc(P * 8), *hti = (uint64_t *)malloc(P * 8);
@@ -1457,11 +1520,11 @@ static double time_squarings(kite_ctx *ctx) { return time_squarings_n(ctx, 30, 1
 // Field choice cache: one line per GPU and pair of lengths, "<key> <tp|gold> <us> <us>".
 // $KITE_CUDA_CACHE, else ~/.kite/cuda_field.txt.
 static int cache_path(char *path, size_t len) {
-    const char *e = getenv("KITE_CUDA_CACHE"), *home = getenv("HOME");
+    const char *e = getenv("KITE_CUDA_CACHE"), *home = plat_home();
     if (e && *e) return snprintf(path, len, "%s", e) > 0;
     if (!home) return 0;
     snprintf(path, len, "%s/.kite", home);
-    mkdir(path, 0755);
+    plat_mkdir(path);
     return snprintf(path, len, "%s/.kite/cuda_field.txt", home) > 0;
 }
 static int cache_lookup(const char *key) {  // 1 two primes, 0 Goldilocks, -1 absent
@@ -2007,23 +2070,30 @@ static void check_err(cuda_state *st) {
 // limbs): one pass with a 128-bit window, as the digits come in bit order
 static void digit_part(const uint64_t *dig, uint32_t Ly, uint32_t b, int sign, uint64_t *a,
                        size_t na) {
-    u128 acc = 0;
-    uint64_t base = 0;  // bit position of acc's bit 0
+    uint64_t lo = 0, hi = 0;  // the window, lo first
+    uint64_t base = 0;        // bit position of lo's bit 0
     size_t li = 0;
     for (uint32_t i = 0; i < Ly; i++) {
         uint64_t pos = (uint64_t)i * b;
         while (pos - base >= 64 && li < na) {
-            a[li++] = (uint64_t)acc;
-            acc >>= 64;
+            a[li++] = lo;
+            lo = hi;
+            hi = 0;
             base += 64;
         }
         int64_t d = (int64_t)dig[i];
         if (sign < 0) d = -d;
-        if (d > 0) acc += (u128)(uint64_t)d << (pos - base);
+        if (d > 0) {  // add d * 2^s, s < 64 (na is sized for the value)
+            uint32_t s = (uint32_t)(pos - base);
+            uint64_t dl = (uint64_t)d << s, dh = s ? (uint64_t)d >> (64 - s) : 0;
+            lo += dl;
+            hi += dh + (lo < dl);
+        }
     }
     while (li < na) {
-        a[li++] = (uint64_t)acc;
-        acc >>= 64;
+        a[li++] = lo;
+        lo = hi;
+        hi = 0;
     }
 }
 
@@ -2041,11 +2111,12 @@ static void cuda_get_value(kite_ctx *ctx, const kite_num *x, uint64_t *v) {
     kite_reduce_mod_N(ctx, p, na);
     kite_reduce_mod_N(ctx, m, na);
     if (kite_limbs_cmp(p, m, ctx->nlimbs) < 0) {
-        u128 c = 0;  // p += N
+        uint64_t c = 0;  // p += N
         for (size_t i = 0; i < ctx->nlimbs; i++) {
-            c += (u128)p[i] + ctx->Nlimbs[i];
-            p[i] = (uint64_t)c;
-            c >>= 64;
+            uint64_t s = p[i] + ctx->Nlimbs[i];
+            uint64_t c2 = s < p[i];
+            p[i] = s + c;
+            c = c2 + (p[i] < s);
         }
     }
     kite_limbs_sub(p, m, ctx->nlimbs);
@@ -2187,11 +2258,11 @@ static double conc_rate(uint64_t k, uint64_t n, int c, uint64_t iters) {
 // Tests-at-once cache: one line per kite version, GPU and transform, "<key> <best> <rate 1..6>".
 // $KITE_CUDA_TESTS_CACHE, else ~/.kite/cuda_tests.txt.
 static int tests_path(char *path, size_t len) {
-    const char *e = getenv("KITE_CUDA_TESTS_CACHE"), *home = getenv("HOME");
+    const char *e = getenv("KITE_CUDA_TESTS_CACHE"), *home = plat_home();
     if (e && *e) return snprintf(path, len, "%s", e) > 0;
     if (!home) return 0;
     snprintf(path, len, "%s/.kite", home);
-    mkdir(path, 0755);
+    plat_mkdir(path);
     return snprintf(path, len, "%s/.kite/cuda_tests.txt", home) > 0;
 }
 static void tests_key(const cuda_state *st, char *key, size_t len) {

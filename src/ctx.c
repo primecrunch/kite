@@ -1,5 +1,6 @@
 // Context setup, digit layout, weights, conversion to/from full integers.
 #include "internal.h"
+#include "plat.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -111,7 +112,7 @@ static void load_times(void) {
     char path[1024];
     const char *p = getenv("KITE_FFT_TIMES");
     if (!p) {
-        const char *home = getenv("HOME");
+        const char *home = plat_home();
         if (home) {
             snprintf(path, sizeof path, "%s/.kite/fft_times.txt", home);
             p = path;

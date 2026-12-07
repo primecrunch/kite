@@ -3,7 +3,7 @@
 // condition variable, so idle pools do not burn CPU.
 #include "threads.h"
 
-#include <pthread.h>
+#include "plat.h"
 #ifdef __APPLE__
 #include <pthread/qos.h>
 #endif

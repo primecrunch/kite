@@ -17,6 +17,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "plat.h"
+
 static double now(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -184,7 +186,7 @@ static int ckpt_write(const char *path, uint64_t k, uint64_t n, uint32_t base, u
     int ok = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(x, 8, nl, f) == nl &&
              fwrite(d, 8, nl, f) == nl && fwrite(&sum, 8, 1, f) == 1;
     ok &= fclose(f) == 0;
-    if (!ok || rename(tmp, path)) {
+    if (!ok || plat_replace(tmp, path)) {
         remove(tmp);
         return -1;
     }
