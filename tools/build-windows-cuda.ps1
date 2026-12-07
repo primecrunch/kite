@@ -4,7 +4,8 @@
 # with clang-cl (they use __int128, which MSVC lacks); cuda.cu with nvcc, whose host compiler on
 # Windows can only be MSVC. Output: build-windows-cuda/kite-prst.exe.
 #
-# Run on a Windows x86-64 machine with Visual Studio 2022 (C++ tools and its clang-cl component)
+# Run on a Windows x86-64 machine with Visual Studio 2022 (C++ tools and its clang-cl component;
+# CUDA 13.0 rejects Visual Studio 2026)
 # and CMake. Installs the CUDA compiler and runtime parts of the 13.0.2 toolkit if CUDA_PATH has
 # no nvcc. Then checks the binary, which needs no GPU: it asks for no C/C++ runtime or CUDA DLL,
 # and carries code for every GPU listed. KITE_CUDA_SMS="120" builds for those GPUs only.
@@ -23,9 +24,11 @@ if (-not $env:CUDA_PATH -or -not (Test-Path "$env:CUDA_PATH\bin\nvcc.exe")) {
 $nvcc = "$env:CUDA_PATH\bin\nvcc.exe"
 & $nvcc --version
 
-# MSVC's environment (nvcc's host compiler, the linker, the Windows SDK), from vcvars64
+# MSVC's environment (nvcc's host compiler, the linker, the Windows SDK), from vcvars64 of a
+# Visual Studio CUDA 13.0 supports: 2019 or 2022 (versions 16 and 17), not 2026
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * `
-    -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    -version "[16.0,18.0)" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw "no Visual Studio 2019 or 2022 with the C++ tools" }
 cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
     if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] }
 }

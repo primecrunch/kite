@@ -43,7 +43,7 @@ jobs:
   # here (no runtime DLLs, code for every GPU listed) and tested on a machine with a GPU.
   windows-cuda:
     name: Windows CUDA build check
-    runs-on: windows-2025
+    runs-on: windows-2022  # Visual Studio 2022: CUDA 13.0 rejects 2026
     steps:
       - uses: actions/checkout@v7
       - name: Build and check
