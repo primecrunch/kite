@@ -15,15 +15,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/time.h>
+
+#include "plat.h"
 
 #include "internal.h"
 #include "kite.h"
 
 static double now(void) {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return tv.tv_sec + tv.tv_usec * 1e-6;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
 static uint64_t mulmod(uint64_t a, uint64_t b, uint64_t m) {
@@ -113,7 +114,7 @@ static int ckpt_write(const char *path, const llr_hdr *h, const uint64_t *x) {
     int ok = fwrite(h, sizeof *h, 1, f) == 1 && fwrite(x, 8, h->nlimbs, f) == h->nlimbs &&
              fwrite(&s, 8, 1, f) == 1;
     ok &= fclose(f) == 0;
-    if (!ok || rename(tmp, path)) {
+    if (!ok || plat_replace(tmp, path)) {
         remove(tmp);
         return -1;
     }

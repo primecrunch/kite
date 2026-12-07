@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 # macOS 11 is the first release for Apple Silicon; nothing here needs a newer one.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+# Windows: the C runtime linked in statically, so kite-prst needs no Visual C++ runtime installed
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 project(kite C)
 
 set(CMAKE_C_STANDARD 11)
@@ -19,6 +21,10 @@ option(KITE_CUDA "Build the CUDA backend if a CUDA compiler is available" ON)
 if(KITE_NEON)
   enable_language(ASM)
   set(CMAKE_C_FLAGS_RELEASE "-O3 -mcpu=apple-m1")
+elseif(MSVC)
+  # Windows: clang-cl (the C sources use __int128, which MSVC lacks); cuda.cu still goes through
+  # nvcc with MSVC as its host compiler, the only one nvcc takes there
+  set(CMAKE_C_FLAGS_RELEASE "/O2")  # no NDEBUG, as elsewhere: asserts stay on
 else()
   set(CMAKE_C_FLAGS_RELEASE "-O3")
 endif()
@@ -69,8 +75,23 @@ endif()
 add_library(kitelib STATIC ${KITE_SOURCES})
 target_include_directories(kitelib PUBLIC include PRIVATE src)
 set_target_properties(kitelib PROPERTIES OUTPUT_NAME kite)
-find_package(Threads REQUIRED)
-target_link_libraries(kitelib PUBLIC Threads::Threads m)
+if(WIN32)
+  # _USE_MATH_DEFINES: M_PI and friends, which the Windows <math.h> only gives on request
+  target_compile_definitions(kitelib PUBLIC _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS
+                                            _USE_MATH_DEFINES)
+  # complex products inline, not through compiler-rt's __muldc3, which clang-cl doesn't link
+  set_source_files_properties(src/ref_fft.c PROPERTIES COMPILE_OPTIONS "/clang:-fcx-limited-range")
+  # 128-bit division and conversion (__udivti3 and co.) live in clang's compiler-rt builtins,
+  # which clang-cl does not link by itself
+  execute_process(COMMAND ${CMAKE_C_COMPILER} /clang:-print-resource-dir
+                  OUTPUT_VARIABLE KITE_CLANG_RES OUTPUT_STRIP_TRAILING_WHITESPACE)
+  find_library(KITE_CLANG_BUILTINS clang_rt.builtins-x86_64 PATHS "${KITE_CLANG_RES}/lib/windows"
+               NO_DEFAULT_PATH REQUIRED)
+  target_link_libraries(kitelib PUBLIC ${KITE_CLANG_BUILTINS})
+else()
+  find_package(Threads REQUIRED)
+  target_link_libraries(kitelib PUBLIC Threads::Threads m)
+endif()
 if(KITE_NEON)
   target_compile_definitions(kitelib PUBLIC KITE_HAVE_NEON)
 endif()
@@ -80,17 +101,20 @@ if(KITE_HAVE_CUDA)
   message(STATUS "kite: CUDA backend enabled (architectures ${CMAKE_CUDA_ARCHITECTURES})")
 endif()
 
-add_executable(gmp_ref tools/gmp_ref.c)
-target_include_directories(gmp_ref PRIVATE ${GMP_INCLUDE})
-target_link_libraries(gmp_ref ${GMP_LIB})
-
-add_executable(test_gmp tests/test_gmp.c)
-target_include_directories(test_gmp PRIVATE ${GMP_INCLUDE} src)
-target_link_libraries(test_gmp kitelib ${GMP_LIB})
-
 enable_testing()
-add_test(NAME gmp_ref_backend COMMAND test_gmp ref)
-add_test(NAME gmp_c2p_backend COMMAND test_gmp c2p)
+# the GMP comparisons, where GMP is installed (the Windows build has none)
+if(GMP_INCLUDE AND GMP_LIB)
+  add_executable(gmp_ref tools/gmp_ref.c)
+  target_include_directories(gmp_ref PRIVATE ${GMP_INCLUDE})
+  target_link_libraries(gmp_ref ${GMP_LIB})
+
+  add_executable(test_gmp tests/test_gmp.c)
+  target_include_directories(test_gmp PRIVATE ${GMP_INCLUDE} src)
+  target_link_libraries(test_gmp kitelib ${GMP_LIB})
+
+  add_test(NAME gmp_ref_backend COMMAND test_gmp ref)
+  add_test(NAME gmp_c2p_backend COMMAND test_gmp c2p)
+endif()
 if(KITE_NEON)
   add_test(NAME gmp_neon_backend COMMAND test_gmp neon)
   add_test(NAME gmp_neon_threads COMMAND test_gmp neon 40 4)
@@ -107,6 +131,9 @@ target_link_libraries(kite kitelib)
 add_executable(kite-prst tools/kite_prst.c)
 target_include_directories(kite-prst PRIVATE src)
 target_link_libraries(kite-prst kitelib)
+if(WIN32)
+  target_link_libraries(kite-prst ws2_32)
+endif()
 
 if(KITE_NEON)
   add_executable(test_stages tests/test_stages.c)
@@ -166,7 +193,9 @@ endif()
 
 # CUDA backend: GMP comparison, known residues, and the Gerbicz recovery path
 if(KITE_HAVE_CUDA)
-  add_test(NAME gmp_cuda_backend COMMAND test_gmp cuda)
+  if(TARGET test_gmp)
+    add_test(NAME gmp_cuda_backend COMMAND test_gmp cuda)
+  endif()
   add_test(NAME known_residues_cuda COMMAND ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 1000000 --backend cuda)
   add_test(NAME gerbicz_fault_cuda COMMAND $<TARGET_FILE:kite> prp 1203 90001 --backend cuda --fault 50000 --expect 4BE9F1953E350085)
   add_test(NAME tail_fault_cuda COMMAND $<TARGET_FILE:kite> prp 1203 90001 --backend cuda --fault 90001 --expect 4BE9F1953E350085)

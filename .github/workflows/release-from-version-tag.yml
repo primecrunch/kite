@@ -1,11 +1,14 @@
 name: Release from version tag
 
 # Push a tag vX.Y.Z (matching KITE_VERSION in include/kite.h) to build and test kite on an M1
-# runner, build the Linux GPU kite-prst, and publish a GitHub release with:
+# runner, build the Linux and Windows GPU kite-prst, and publish a GitHub release with:
 #   kite-X.Y.Z-macos-arm64.tar.gz   kite-prst and kite, for macOS 11+ on Apple Silicon
 #   kite-X.Y.Z-linux-amd64-cuda.tar.gz
 #                                   kite-prst for Linux x86-64 with an NVIDIA GPU (glibc 2.34+,
 #                                   driver 580+), the binary the primecrunch client embeds
+#   kite-X.Y.Z-windows-amd64-cuda.zip
+#                                   kite-prst.exe for Windows x86-64 with an NVIDIA GPU (driver
+#                                   580+), the binary the Windows primecrunch client embeds
 #   kite-bench.sh                   the benchmark script, pinned to this release's tarball by
 #                                   version and SHA-256, so it downloads and checks it itself
 #   SHA256SUMS
@@ -39,9 +42,30 @@ jobs:
           name: linux-cuda
           path: dist/*.tar.gz
 
+  windows-cuda:
+    name: Windows CUDA build and package
+    runs-on: windows-2022  # Visual Studio 2022: CUDA 13.0 rejects 2026
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and check
+        shell: pwsh
+        run: tools/build-windows-cuda.ps1
+      - name: Package
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path include/kite.h -Pattern '^#define KITE_VERSION "(.*)"').Matches[0].Groups[1].Value
+          $name = "kite-$v-windows-amd64-cuda"
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          Copy-Item build-windows-cuda/kite-prst.exe "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-cuda
+          path: dist/*.zip
+
   release:
     name: macOS build and test, publish release
-    needs: linux-cuda
+    needs: [linux-cuda, windows-cuda]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -60,6 +84,10 @@ jobs:
         with:
           name: linux-cuda
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-cuda
+          path: dist
       - name: Package
         run: |
           name=kite-$VERSION-macos-arm64
@@ -69,7 +97,8 @@ jobs:
           sha=$(shasum -a 256 dist/$name.tar.gz | cut -d' ' -f1)
           sed -e "s/@KITE_RELEASE@/$VERSION/" -e "s/@KITE_SHA256@/$sha/" tools/kite-bench.sh > dist/kite-bench.sh
           grep -q '@KITE_' dist/kite-bench.sh && { echo "placeholder left in kite-bench.sh"; exit 1; }
-          (cd dist && shasum -a 256 $name.tar.gz kite-$VERSION-linux-amd64-cuda.tar.gz kite-bench.sh > SHA256SUMS)
+          (cd dist && shasum -a 256 $name.tar.gz kite-$VERSION-linux-amd64-cuda.tar.gz \
+            kite-$VERSION-windows-amd64-cuda.zip kite-bench.sh > SHA256SUMS)
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,7 +114,9 @@ jobs:
           It writes a Markdown report to paste into the primecrunch forum.
 
           kite-$VERSION-linux-amd64-cuda.tar.gz is kite-prst for Linux x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 580 or newer, glibc 2.34 or newer), run with KITE_BACKEND=cuda.
+
+          kite-$VERSION-windows-amd64-cuda.zip is kite-prst.exe for Windows 10 (1803) or later on x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 580 or newer), run with KITE_BACKEND=cuda.
           EOF
           gh release create "$GITHUB_REF_NAME" --title "kite $VERSION" --notes-file notes.md \
             dist/kite-$VERSION-macos-arm64.tar.gz dist/kite-$VERSION-linux-amd64-cuda.tar.gz \
-            dist/kite-bench.sh dist/SHA256SUMS
+            dist/kite-$VERSION-windows-amd64-cuda.zip dist/kite-bench.sh dist/SHA256SUMS

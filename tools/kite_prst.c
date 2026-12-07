@@ -4,31 +4,57 @@
 #ifdef __linux__
 #define _GNU_SOURCE  // syncfs
 #endif
+#ifdef _WIN32
+// Winsock has AF_UNIX stream sockets since Windows 10 1803, so host mode keeps its protocol
+#include <winsock2.h>
+#include <afunix.h>
+#endif
 #include <inttypes.h>
-#include <libgen.h>
 #include <math.h>
 #include <fcntl.h>
 #include <errno.h>
-#include <poll.h>
-#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#ifndef _WIN32
+#include <libgen.h>
+#include <poll.h>
 #include <sys/file.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/wait.h>
-#include <time.h>
-#include <unistd.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
 
 #include "kite.h"
+#include "plat.h"
 #include "prstproof.h"
+
+#ifdef _WIN32
+typedef SSIZE_T ssize_t;
+#define poll WSAPoll
+#define getcwd _getcwd
+// a SOCKET is a handle, and fits the int that holds it here
+static void sock_close(int fd) { closesocket((SOCKET)fd); }
+#else
+static void sock_close(int fd) { close(fd); }
+#endif
+
+// a receive timeout on a socket, 0 for none (Windows takes milliseconds, POSIX a timeval)
+static void sock_recv_timeout(int fd, int secs) {
+#ifdef _WIN32
+    DWORD ms = (DWORD)secs * 1000;
+    setsockopt((SOCKET)fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof ms);
+#else
+    struct timeval tv = {secs, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+#endif
+}
 
 #define PROGRESS_BLANK "                                                                      "
 
@@ -66,7 +92,7 @@ static sess plain_sess = {.fd = -1,
                           .send_mu = PTHREAD_MUTEX_INITIALIZER,
                           .mu = PTHREAD_MUTEX_INITIALIZER,
                           .cv = PTHREAD_COND_INITIALIZER};
-static __thread sess *S = &plain_sess;
+static _Thread_local sess *S = &plain_sess;
 
 static void on_signal(int sig) {
     (void)sig;
@@ -111,9 +137,9 @@ static void vemit(int stream, const char *fmt, va_list ap) {
 }
 
 static double now(void) {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return tv.tv_sec + tv.tv_usec * 1e-6;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
 // Print a full line, first clearing a progress reading the way PRST does.
@@ -147,6 +173,8 @@ static void result_save(const char *fmt, ...) {
     fclose(f);
 }
 
+static int self_path(char *buf, size_t len, const char *argv0);
+
 static void hand_to_prst(char **argv) {
     const char *env = getenv("KITE_PRST");
     char path[4096];
@@ -154,11 +182,28 @@ static void hand_to_prst(char **argv) {
         snprintf(path, sizeof path, "%s", env);
     } else {
         char self[4096];
-        snprintf(self, sizeof self, "%s", argv[0]);
-        snprintf(path, sizeof path, "%s/prst", dirname(self));
+        if (self_path(self, sizeof self, argv[0])) snprintf(self, sizeof self, "%s", argv[0]);
+        char *slash = strrchr(self, '/');
+#ifdef _WIN32
+        char *bs = strrchr(self, '\\');
+        if (!slash || (bs && bs > slash)) slash = bs;
+        const char *name = "prst.exe";
+#else
+        const char *name = "prst";
+#endif
+        if (slash) slash[1] = 0;
+        else self[0] = 0;
+        snprintf(path, sizeof path, "%s%s", self, name);
     }
     argv[0] = path;
+#ifdef _WIN32
+    // Windows has no exec: execv starts a new process and ends this one, so whoever waits on
+    // kite-prst would see it exit at once. Run PRST and exit with its status instead.
+    intptr_t rc = _spawnv(_P_WAIT, path, (const char *const *)argv);
+    if (rc >= 0) exit((int)rc);
+#else
     execv(path, argv);
+#endif
     fprintf(stderr, "kite-prst: cannot run PRST at %s for this test\n", path);
     exit(2);
 }
@@ -480,7 +525,7 @@ static int done_write(const char *path, const args *A, const kite_prp_result *re
     int ok = fprintf(f, "kite done %" PRIu64 " %" PRIu64 " %u %016" PRIX64 " %d %.1f\n", A->k, A->n,
                      A->a, res->res64, res->is_prp, res->seconds) > 0;
     ok &= fclose(f) == 0;
-    if (!ok || rename(tmp, path)) {
+    if (!ok || plat_replace(tmp, path)) {
         remove(tmp);
         return -1;
     }
@@ -947,8 +992,7 @@ static void *serve(void *arg) {
     char **argv = NULL;
     uint32_t cnt = 0;
     int rc = 2;
-    struct timeval tv = {HOST_REQUEST_SECS, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    sock_recv_timeout(fd, HOST_REQUEST_SECS);
     if (!w || recv_u32(fd, &cnt) || cnt < 1 || cnt > 64) goto done;
     argv = calloc(cnt + 1, sizeof *argv);
     for (uint32_t i = 0; i < cnt; i++) {
@@ -957,8 +1001,7 @@ static void *serve(void *arg) {
             recv_all(fd, argv[i], len))
             goto done;
     }
-    tv.tv_sec = 0;  // the request is in: no timeout from here (stop_watch polls)
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    sock_recv_timeout(fd, 0);  // the request is in: no timeout from here (stop_watch polls)
     w->fd = fd;
     pthread_mutex_init(&w->send_mu, NULL);
     pthread_mutex_init(&w->mu, NULL);
@@ -999,7 +1042,7 @@ done:
         for (uint32_t i = 0; i < cnt; i++) free(argv[i]);
     free(argv);
     free(w);
-    close(fd);
+    sock_close(fd);
     pthread_mutex_lock(&host_mu);
     host_active--;
     host_idle_since = now();
@@ -1008,15 +1051,26 @@ done:
 }
 
 static int host_main(const char *path) {
+#ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN);
+#endif
     signal(SIGTERM, on_host_signal);
     signal(SIGINT, on_host_signal);
     struct sockaddr_un sa = {0};
     sa.sun_family = AF_UNIX;
     if (strlen(path) >= sizeof sa.sun_path) return 2;
     strcpy(sa.sun_path, path);
-    int lfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int lfd = (int)socket(AF_UNIX, SOCK_STREAM, 0);
     if (lfd < 0 || bind(lfd, (struct sockaddr *)&sa, sizeof sa) || listen(lfd, 64)) return 2;
+    // <socket>.pid: this host's process id, for a client that has to stop a stuck host and cannot
+    // find it by its command line (Windows has no /proc)
+    char pidpath[1100];
+    snprintf(pidpath, sizeof pidpath, "%s.pid", path);
+    FILE *pf = fopen(pidpath, "w");
+    if (pf) {
+        fprintf(pf, "%d\n", (int)getpid());
+        fclose(pf);
+    }
     host_idle_since = now();
     int orphaned = 0;
     for (;;) {
@@ -1028,7 +1082,7 @@ static int host_main(const char *path) {
         if ((!active && (host_stop || idle > HOST_IDLE)) || orphaned) break;
         struct pollfd pf = {lfd, POLLIN, 0};
         if (poll(&pf, 1, 1000) <= 0 || host_stop) continue;
-        int fd = accept(lfd, NULL, NULL);
+        int fd = (int)accept(lfd, NULL, NULL);
         if (fd < 0) continue;
         pthread_mutex_lock(&host_mu);
         host_active++;
@@ -1036,7 +1090,7 @@ static int host_main(const char *path) {
         pthread_mutex_unlock(&host_mu);
         pthread_t th;
         if (pthread_create(&th, NULL, serve, (void *)(intptr_t)fd)) {
-            close(fd);
+            sock_close(fd);
             pthread_mutex_lock(&host_mu);
             host_active--;
             pthread_mutex_unlock(&host_mu);
@@ -1045,8 +1099,9 @@ static int host_main(const char *path) {
         }
         pthread_detach(th);
     }
-    unlink(path);
-    close(lfd);
+    remove(path);
+    remove(pidpath);
+    sock_close(lfd);
     if (orphaned) _exit(0);  // the stuck threads would hold up an ordinary exit
     return 0;
 }
@@ -1056,16 +1111,21 @@ static int try_connect(const char *path) {
     sa.sun_family = AF_UNIX;
     if (strlen(path) >= sizeof sa.sun_path) return -1;
     strcpy(sa.sun_path, path);
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int fd = (int)socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     if (connect(fd, (struct sockaddr *)&sa, sizeof sa)) {
-        close(fd);
+        sock_close(fd);
         return -1;
     }
     return fd;
 }
 
 static int self_path(char *buf, size_t len, const char *argv0) {
+#if defined(_WIN32)
+    DWORD n = GetModuleFileNameA(NULL, buf, (DWORD)len);
+    if (n > 0 && n < len) return 0;
+    return _fullpath(buf, argv0, len) ? 0 : -1;
+#else
 #ifdef __APPLE__
     uint32_t n = (uint32_t)len;
     if (_NSGetExecutablePath(buf, &n) == 0) return 0;
@@ -1077,7 +1137,65 @@ static int self_path(char *buf, size_t len, const char *argv0) {
     }
 #endif
     return realpath(argv0, buf) ? 0 : -1;
+#endif
 }
+
+// The lock that lets one client start the host: held until host_unlock.
+#ifdef _WIN32
+typedef HANDLE host_lock;
+static host_lock host_lock_take(const char *path) {
+    HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    OVERLAPPED o = {0};
+    LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &o);
+    return h;
+}
+static void host_unlock(host_lock h) {
+    if (h) CloseHandle(h);  // releases the lock
+}
+// Start "self -host path" detached: no console, outside the caller's process group (and its job,
+// where the job allows), so the host outlives the client that started it.
+static void host_spawn(const char *self, const char *path) {
+    char cmd[8400];
+    snprintf(cmd, sizeof cmd, "\"%s\" -host \"%s\"", self, path);
+    STARTUPINFOA si = {0};
+    PROCESS_INFORMATION pi;
+    si.cb = sizeof si;
+    DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    if (!CreateProcessA(self, cmd, NULL, NULL, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB, NULL, NULL,
+                        &si, &pi) &&
+        !CreateProcessA(self, cmd, NULL, NULL, FALSE, flags, NULL, NULL, &si, &pi))
+        return;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+#else
+typedef int host_lock;
+static host_lock host_lock_take(const char *path) {
+    int fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fd >= 0) flock(fd, LOCK_EX);
+    return fd;
+}
+static void host_unlock(host_lock fd) {
+    if (fd >= 0) close(fd);  // releases the lock
+}
+static void host_spawn(const char *self, const char *path) {
+    pid_t pid = fork();
+    if (pid == 0) {  // detach twice, so the host is no one's child
+        setsid();
+        if (fork() == 0) {
+            int nul = open("/dev/null", O_RDWR);
+            dup2(nul, 0);
+            dup2(nul, 1);
+            dup2(nul, 2);
+            execl(self, "kite-prst", "-host", path, (char *)NULL);
+        }
+        _exit(0);
+    }
+    if (pid > 0) waitpid(pid, NULL, 0);
+}
+#endif
 
 // connect to the host, starting it if there is none (under a lock, so only one starts)
 static int host_connect(const char *path, const char *argv0) {
@@ -1085,30 +1203,17 @@ static int host_connect(const char *path, const char *argv0) {
     if (fd >= 0) return fd;
     char lock[1100], self[4096];
     snprintf(lock, sizeof lock, "%s.lock", path);
-    int lfd = open(lock, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (lfd >= 0) flock(lfd, LOCK_EX);
+    host_lock lk = host_lock_take(lock);
     fd = try_connect(path);
     if (fd < 0 && !self_path(self, sizeof self, argv0)) {
-        unlink(path);  // a host that died leaves its socket behind
-        pid_t pid = fork();
-        if (pid == 0) {  // detach twice, so the host is no one's child
-            setsid();
-            if (fork() == 0) {
-                int nul = open("/dev/null", O_RDWR);
-                dup2(nul, 0);
-                dup2(nul, 1);
-                dup2(nul, 2);
-                execl(self, "kite-prst", "-host", path, (char *)NULL);
-            }
-            _exit(0);
-        }
-        if (pid > 0) waitpid(pid, NULL, 0);
+        remove(path);  // a host that died leaves its socket behind
+        host_spawn(self, path);
         for (int i = 0; i < 200 && fd < 0; i++) {
-            usleep(50000);
+            plat_sleep_ms(50);
             fd = try_connect(path);
         }
     }
-    if (lfd >= 0) close(lfd);  // releases the lock
+    host_unlock(lk);
     return fd;
 }
 
@@ -1118,7 +1223,7 @@ static void on_client_signal(int sig) {
     (void)sig;
     if (client_fd >= 0) {
         char c = 'A';
-        (void)!write(client_fd, &c, 1);
+        (void)!send(client_fd, &c, 1, 0);
     }
     client_stop = 1;
 }
@@ -1152,7 +1257,9 @@ static int client_recv_all(int fd, void *p, size_t n) {
 }
 
 static int client_main(const char *path, int argc, char **argv) {
+#ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN);
+#endif
     int fd = host_connect(path, argv[0]);
     if (fd < 0) {
         fprintf(stderr, "kite-prst: cannot reach or start the kite host at %s\n", path);
@@ -1181,7 +1288,11 @@ static int client_main(const char *path, int argc, char **argv) {
         while (!r && n) {
             uint32_t m = n < sizeof buf ? n : (uint32_t)sizeof buf;
             r = client_recv_all(fd, buf, m);
-            if (!r) (void)!write(h[0] == 'e' ? 2 : 1, buf, m);
+            if (!r) {
+                FILE *o = h[0] == 'e' ? stderr : stdout;
+                fwrite(buf, 1, m, o);
+                fflush(o);
+            }
             n -= m;
         }
         if (r == -2) {
@@ -1220,6 +1331,10 @@ static int gpu_info(void) {
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa)) return 2;
+#endif
     if (argc == 3 && !strcmp(argv[1], "-host")) return host_main(argv[2]);
     if (argc == 2 && !strcmp(argv[1], "-gpu-info")) return gpu_info();
     if (argc == 4 && !strcmp(argv[1], "-gpu-tests")) {
