@@ -934,14 +934,14 @@ static uint32_t m_inv(uint32_t a, uint32_t p) { return m_pow(a, p - 2, p); }
 static uint2 m_shoup(uint32_t w, uint32_t p) {
     return make_uint2(w, (uint32_t)(((uint64_t)w << 32) / p));
 }
-// a root of order 15*2^22 (p - 1 = 105*2^23 or 225*2^22): g^((p-1)/(15*2^22)), g a generator
+// a root of order TP_ORD = 15*2^21 (p - 1 = 225*2^22 or 465*2^21): g^((p-1)/TP_ORD), g a generator
 static uint32_t tp_root(uint32_t p) {
     const uint32_t f[4] = {2, 3, 5, 7};
     for (uint32_t g = 2;; g++) {
         int ok = 1;
         for (int i = 0; i < 4; i++)
             if ((p - 1) % f[i] == 0 && m_pow(g, (p - 1) / f[i], p) == 1) ok = 0;
-        if (ok) return m_pow(g, (p - 1) / (15u << 22), p);
+        if (ok) return m_pow(g, (p - 1) / TP_ORD, p);
     }
 }
 // k_tp level twiddles for a 2^G point column, roots wN[q] per prime, tl entries per prime
@@ -1084,9 +1084,9 @@ static void tp_setup(cuda_state *st) {
     uint32_t bw[4][2], bs[2][2] = {{1, 1}, {1, 1}};  // bases w, w^-1, wP, wP^-1; scales
     for (int q = 0; q < 2; q++) {
         uint32_t p = ps[q], wf = tp_root(p);
-        uint32_t wP = m_pow(wf, (15ull << 22) / P, p), wPi = m_inv(wP, p);
+        uint32_t wP = m_pow(wf, TP_ORD / P, p), wPi = m_inv(wP, p);
         uint32_t w = m_pow(wP, r, p), wi = m_inv(w, p);
-        uint32_t w16 = m_pow(wf, (15ull << 22) / 16, p), w16i = m_inv(w16, p);
+        uint32_t w16 = m_pow(wf, TP_ORD / 16, p), w16i = m_inv(w16, p);
         hp[q] = p;
         uint32_t x = p;  // p^-1 mod 2^32 by Newton
         for (int i = 0; i < 5; i++) x *= 2 - p * x;

@@ -45,11 +45,20 @@ How a change gets built, measured, checked and released: [cuda-workflow.md](cuda
    kernel is 1.20 µs a launch in a stream and 0.41 µs from a CUDA Graph, but a kernel that reads
    and writes 1.5 MB (the two-prime data at n = 2M) takes 2.30 µs in a stream and 2.19 µs from a
    graph. Graphs would save about 0.1 µs a pass, under 1 µs a squaring. Not worth doing first.
-3. [ ] `nsys` isn't installed on orca. Install it if the pass floor needs explaining (block
-   scheduling, tail effect).
+3. [x] `nsys` is on orca (`/usr/local/bin/nsys`, Nsight Systems 2026.5.2, checked 2026-12-06).
+   Use it if the pass floor needs explaining (block scheduling, tail effect), and for 7.4's stall.
 4. [ ] Time PRPS (github.com/AstralPrisma/cuda-PRP-sieve-and-check-tools) on the 5070 at the same
    n, one test and 4 at once, as a reference. PRPS uses the same transform length at n = 2M
    (196608), so the gap is per pass or in the number of passes, not the size.
+   Read 2026-12-07 (PRPS 2.7, release v2026.12.7): the number of passes is the same as kite's
+   with fusion on. A squaring is `ntt_top_fused_dif_kernel` (radix 3 or 5 fused into the top
+   group), `ntt_tile4096_kernel` (low group, square fused), `ntt_top_fused_dit_kernel`,
+   `crt_mont_fold_block_carry_kernel`, and a one-block `resolve_and_patch_carries_kernel`. The
+   arithmetic matches too: two primes below 2^30, planar with the prime on `blockIdx.y`, Harvey
+   [0, 2p) values with Shoup twiddles. Their README now gives 17.90 µs a squaring at n = 2M on a
+   5090 (18.7 when the gap above was measured). So the gap is in how fast each kernel runs, not in
+   the plan: `ncu` both programs kernel by kernel on the 5070 (`PRPS --bench-square 1129 2 1927265
+   -1 <iters>`) and compare achieved occupancy, eligible warps and DRAM/L2 bytes per pass.
 
 The 5070 is in orca, which is also the primecrunch prod DB host. It no longer runs crunch
 (2026-12-05). An orphaned `kite-prst -host` from the old client was still holding 168 MiB on the GPU,
@@ -102,6 +111,12 @@ another pass costs nearly as much there.
 3. [ ] **Rework the carry.** Replace `k_reduce`'s block-to-block chain with a per-block carry whose
    carry-out is added by the next squaring's first pass, so the carry is not a pass of its own.
    Saves up to 6.4 µs at 1.93M (5.6 since 7.5).
+   Since 7.5 the carry is inside `k_reduce`, and 5.6 µs is that whole pass: reading the product,
+   the CRT, the pieces. 7.5's ncu run found that skipping the carry, the look-back and fold 2
+   together saved 1.5 µs, so deferring the block carry to the next squaring saves under that,
+   and less at several tests at once, where another test runs during the wait. Removing the pass
+   means doing the reduction in the first forward pass, which reads digits by column across
+   blocks while each digit takes pieces from up to five below it: a redesign, not this item.
 4. [ ] **CUDA Graphs.** Under 1 µs a squaring on the 5070 (see 1.2). Only after the above.
 5. [ ] **Persistent kernel.** One launch per squaring with grid-wide syncs. Only if fused passes
    still leave a large floor.
@@ -320,8 +335,7 @@ correctness on the 5070 in orca.
    graph capture in another thread). kite-prst also makes three contexts per test (probe, test,
    proof compression). Fix: constants once (`pthread_once`), create `st->s` first, async copies on
    it, `cudaStreamSynchronize(st->s)`. Small gain, once a test.
-   **Needs:** 5070 (correctness with tests at once; the stall shows in a timeline, which needs
-   `nsys`, see 1.3).
+   **Needs:** 5070 (correctness with tests at once; the stall shows in an `nsys` timeline, see 1.3).
 5. [x] **Stateless `k_reduce`.** Same goal as 2.3 by a different route. Today 1 warp of 8 works the
    `i128` carry loop, `sv` takes 16.9 KB of shared memory, blocks chain through a spin on
    `flags[blk-1] == gen`, and `fold2_warp` divides an `i128` by k. Their prototype: 4 warps,
@@ -394,10 +408,39 @@ correctness on the 5070 in orca.
    A first prototype that changed only the two kernels measured +7 to 10% at full load. It left
    the host's digits 64-bit, tripped the bound check (flags 7) and ran on garbage: time a build
    only once its residue is right.
-9. [ ] **TP_P0 = 975175681** (465·2^21 + 1, prime, < 2^30, radix 3 and 5 roots): +10.7% CRT range
+9. [x] **TP_P0 = 975175681** (465·2^21 + 1, prime, < 2^30, radix 3 and 5 roots): +10.7% CRT range
    for every radix, so each b step reaches a higher n. 880803841's 2^23 is unused (logm ≤ 21).
    For radix 1 only, {998244353, 1004535809} gives +20.6%.
    **Needs:** 5070 (residues; the gain is arithmetic, not timing).
+   Done on branch `cuda-p0` (2026-12-07). The primes are now 943718401 (225·2^22 + 1, p0, since
+   `tp_crt` needs p0 < p1) and 975175681 (p1), the largest pair below 2^30 with 15·2^21 dividing
+   p − 1, and every root derives from one of order `TP_ORD` = 15·2^21 (it was 15·2^22, which
+   975175681 does not have; logm ≤ 21 never needed it). The bound is 2^58.7, so k_reduce's
+   pieces (|z| < 2^59) are unchanged. The wider range moves the transform down a size in three
+   bands only, for k = 2393 (kbits 12; a larger k shifts them slightly lower); elsewhere b or
+   nothing changes:
+
+   | n | before | after |
+   | --- | --- | --- |
+   | 540,563 to 565,133 | 2^16 | 3·2^14 |
+   | 2,074,689 to 2,162,578 | 2^18 | 3·2^16 |
+   | 7,927,900 to 8,257,431 | 2^20 | 3·2^18 |
+
+   Orca builds, `kite throughput` ABBA, squarings a second, one test and best of 3 to 5 at once:
+   2.1M 38.2k to 42.1k (+10.4%), 69.0k to 81.9k (5, +18.8%); 1.93M unchanged (42.2k, 82.7k);
+   550k 62.9k to 58.5k (−7%) for one test but 207.3k to 220.9k (5, +6.5%) at once, radix 3 at
+   3·2^14 being slower alone than 2^16. Release toolchain against the 0.1.31 release,
+   `-gpu-tests`, fresh caches, ABBA, at kite's pick: 2.1M 69.3k to 81.8k (4, +18.0%), one test
+   37.3k to 41.5k (+11.2%); 1.93M 82.4k both (4); 1M 140.9k to 141.0k (7).
+   Outside the bands, orca builds ABBA, best at once: 3.5M 40.6k both (3); 4.67M 34.2k to 34.1k
+   (3, −0.3%, ranges overlap); 2.2M (b 21 to 22 at 2^18) 68.3k to 68.7k (5, +0.5%). The third
+   band, n = 8,000,001: two primes forced, 12.2k to 15.6k (2, +28%), one test 11.5k to 13.5k
+   (+17%); by default 0.1.31 picks Goldilocks there and the branch two primes, 13.0k to 15.5k
+   (2, +19.5%), one test 12.0k to 13.4k (+12%). Checked: CUDA ctest
+   6/6; residues identical to 0.1.31's source at 550,001, 564,001, 1M, 1,927,265, 2,075,001,
+   2,100,001, 2,161,001, 2,170,001, 3.5M, 4,666,096 and 8,000,001, with no Gerbicz errors or retries; forced
+   on the branch, G0 = 8, 10 and 12 at 3.5M, `KITE_CUDA_FUSE=0` at 1,927,265 and 2,100,001, G0 = 10
+   at 2,100,001.
 10. [ ] **C = 16 top group on big cards.** At 1.93M the fused top group is 128 blocks, under a
     5090's 170 SMs; C = 16 doubles the blocks, halves shared memory, and lets the radix fuse up to
     Gu = 7. Overlaps with 3.1, which is the bigger change.
@@ -442,6 +485,37 @@ correctness on the 5070 in orca.
    12.8 (25 GPU tests in the week before) stops GPU work until its driver is updated; the 4070
    SUPER on 12.2 had never run a GPU test.
    **Needs:** other cards via 3C-714, to confirm the gain beyond the 5070.
+
+## 9. From PRPS's source (2026-12-07)
+
+Differences between PRPS 2.7 (`PRPS/src/PRPS.cu`) and kite that the items above do not cover.
+Already covered elsewhere: CUDA Graphs (PRPS keeps nine, one per power of two; 2.4 and 7.6), a
+carry with a separate block-carry kernel (PRPS's fold + one-block patch, the shape 7.5 measured
+and kept as one kernel), primes chosen for a cheap CRT (PRPS's pair has inv(p0) mod p1 = 15;
+kite chose CRT range in 7.9). PRPS's digits are unsigned, so kite's balanced digits already
+have half a bit a digit more room.
+
+1. [ ] **Column twiddles from one root per column.** kite's top group reads each element's
+   column twiddle from a full table (8 bytes a point and prime) or builds it from two factored
+   tables (two Shoup products). PRPS (`apply_top_col_tw_1root`) loads one 32-bit root w for the
+   column and builds the 16 powers a thread needs in registers: w², w⁴, w⁸, w¹⁶ by squaring, a
+   base power from the bits of the thread's row, then products, about 1.5 Montgomery products a
+   point. GFPS 4.8 does the same ("1 col_psi load per 16 elements"). The column tables shrink by
+   2^Gu, so the full-or-factored choice and its L2 budget (7.1) stop mattering for the top group,
+   and kite's passes are short of threads (2.1), so the extra multiplies may cost little.
+   Compare against full tables for one test (7.1 found full 9 to 14% faster than factored) and at
+   the best count. Radix twiddles in PRPS are factored by row and column (`rad_row[row] ×
+   rad_col[col]`, then w², w³, w⁴ by products), the same trade.
+   **Needs:** 5070.
+2. [ ] **Pick the transform shape by timing it on the card.** PRPS times its candidate
+   `(tile_log, outer radix)` per GPU and caches the winner for 24 h (`.gprps_tuning_cache`).
+   kite fixes the shape by rule: G0 = 11, or 12 from logm 20 (`setup` in cuda.cu), and the smallest
+   length's radix. kite already times tests at once and two primes against Goldilocks per size
+   (4.1, 4.3); adding G0 (10 to 12) and C (16 or 32) to that measurement would let a 5090 choose
+   C = 16 (7.10) without a rule for it. Only worth it if a forced shape beats the rule somewhere:
+   check with `KITE_CUDA_G0` on the 5070 first, then on a big card.
+   **Needs:** 5070 to find out whether the rule is ever wrong there; 4090 or 5090 (5.4) for the
+   gain.
 
 ## Outside kite (primecrunch)
 

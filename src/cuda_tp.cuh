@@ -3,9 +3,11 @@
 //
 // The GPU multiplies 32x32 -> 64 bits natively, so arithmetic modulo two primes below 2^30 is
 // several times cheaper per butterfly than Goldilocks (measured 4.5x on an RTX 5070). The
-// convolution runs modulo p0 = 105*2^23 + 1 and p1 = 225*2^22 + 1, the only primes below 2^30
-// with 15*2^22 dividing p - 1 (so lengths r*2^m, r in {1, 3, 5}), and the coefficients come back
-// by CRT, exact while |coefficient| < p0*p1/2 (about 2^58.6).
+// convolution runs modulo p0 = 225*2^22 + 1 and p1 = 465*2^21 + 1, primes below 2^30 with
+// 15*2^21 dividing p - 1 (so lengths r*2^m, r in {1, 3, 5}, m <= 21), and the coefficients come
+// back by CRT, exact while |coefficient| < p0*p1/2 (about 2^58.7). These two give the largest
+// such product, so each digit size reaches the highest n (TODO 7.9: 10.7% above the earlier
+// 105*2^23 + 1 in place of 465*2^21 + 1).
 //
 // Layout: one P-entry uint32 array per prime ("planar"), prime q at offset q*P. Every transform
 // kernel takes its prime from blockIdx.y. The first forward kernel reads the int64 digits
@@ -19,11 +21,12 @@
 // The transform structure is k_ntt's (see there): a radix-r stage, a top group of strided
 // 2^Gu-point columns ending with a column twiddle, a low group of contiguous 2^G0-point blocks
 // with the square fused in, levels of 16 points per thread. All roots derive from one fixed root
-// of order 15*2^22 per prime, so every 16-point DFT uses the same w16 powers, held in constant
+// of order TP_ORD = 15*2^21 per prime, so every 16-point DFT uses the same w16 powers, held in constant
 // memory.
 
-#define TP_P0 880803841u  // 105*2^23 + 1
-#define TP_P1 943718401u  // 225*2^22 + 1
+#define TP_P0 943718401u  // 225*2^22 + 1; tp_crt needs p0 < p1
+#define TP_P1 975175681u  // 465*2^21 + 1
+#define TP_ORD (15u << 21)  // order of the root every transform root derives from
 
 __constant__ uint32_t c_tp_p[2], c_tp_pn[2];             // primes, -p^-1 mod 2^32
 __constant__ uint32_t c_tp_w[2][2][8], c_tp_ws[2][2][8];  // [prime][fwd, inv][e]: w16^(+-e)
