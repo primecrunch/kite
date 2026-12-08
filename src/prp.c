@@ -611,6 +611,7 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
                 uint32_t L = kite_fft_len(s.ctx);
                 kite_opts fo = o.fft;
                 fo.fft_len = kite_next_fft_len(L + L / 25);
+                fo.variant = kite_variant(s.ctx) + 1;
                 uint64_t *mx = malloc(nl * 8), *md = malloc(nl * 8), *mt = malloc(nl * 8);
                 kite_get_limbs(s.ctx, s.x, mx);
                 kite_get_limbs(s.ctx, s.d, md);
@@ -684,10 +685,13 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
             if (consecutive_fail < 2) continue;
         }
         if (round_fail || failed) {
-            // redo from the verified state with the next larger FFT length
+            // redo from the verified state with the next larger FFT length, which on an exact
+            // backend (CUDA) is the next variant: it sizes its transform from k and n alone, so
+            // a longer fft_len alone would repeat the same wrong squaring
             uint32_t L = kite_fft_len(s.ctx);
             kite_opts fo = o.fft;
             fo.fft_len = kite_next_fft_len(L + L / 25);
+            fo.variant = kite_variant(s.ctx) + 1;
             res->careful_ops += s.careful;
         if (s.ctx) res->sum_errors += kite_sum_errors(s.ctx);
             state_free(&s);
@@ -726,7 +730,10 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
     // at the next larger one, and the two compared. Two runs at one length repeat the same
     // arithmetic, so a round-off error past 0.5, which reads as its complement and passes the
     // limit (see the Gerbicz failure above), would be the same in both and compare equal. At a
-    // different length the round-off is a different draw, and smaller.
+    // different length the round-off is a different draw, and smaller. CUDA ignores the length,
+    // so the second run also asks for the next variant (the other field or a smaller digit
+    // size): up to 0.1.34 both runs did the same arithmetic there, and a wrong tail at two
+    // primes near their bound (9987*2^2054769-1, 0.1.31) compared equal with itself.
     {
         prp_state s2 = {0};
         int fault = o.inject_fault_at > full;  // testing: corrupt the first run's tail once
@@ -741,6 +748,7 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
                 uint32_t L = kite_fft_len(s.ctx);
                 kite_opts fo = o.fft;
                 fo.fft_len = kite_next_fft_len(L + L / 25);
+                fo.variant = kite_variant(s.ctx) + 2;  // past both runs' variants
                 res->careful_ops += s.careful + s2.careful;
                 res->sum_errors += kite_sum_errors(s.ctx);
                 state_free(&s);
@@ -756,6 +764,7 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
                 uint32_t L = kite_fft_len(s.ctx);
                 kite_opts fo = o.fft;
                 fo.fft_len = kite_next_fft_len(L + L / 25);
+                fo.variant = kite_variant(s.ctx) + 1;
                 if (!fo.fft_len || state_new(&s2, k, n, fo, maxround)) {
                     state_free(&s2);
                     rc = -2;

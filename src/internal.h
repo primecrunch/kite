@@ -37,6 +37,7 @@ struct kite_ctx {
     uint32_t threads;
     uint32_t plan_order;  // bit 0: column radices ascending, bit 1: row radices ascending
     uint32_t rows;        // NEON matrix rows R (H = R x C); 0 = choose_shape's balance
+    uint32_t variant;     // kite_opts.variant
     uint8_t *bits;        // bits[j] = s_{j+1} - s_j
     uint64_t lam;         // log2(k) as a 64-bit binary fraction (T' = n + lam/2^64)
     uint64_t sL;          // s_L

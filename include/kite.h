@@ -39,6 +39,11 @@ typedef struct {
     // 1 = choose the FFT length at the round-off limit (kite_fit_bpw) rather than with a margin:
     // for callers that recover from a high round-off one operation at a time, as kite_prp does.
     uint32_t edge;
+    // 0 = the backend's usual arithmetic. A run that checks another by doing the same work again
+    // asks for variant + 1, so the two do not repeat each other's arithmetic: CUDA ignores
+    // fft_len (it sizes its transform from k and n), and takes the other field or a smaller digit
+    // size instead. The FFT backends ignore it; a different fft_len already differs for them.
+    uint32_t variant;
 } kite_opts;
 
 // Only c = -1 (Riesel) is supported for now.
@@ -46,6 +51,10 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o);
 void kite_ctx_free(kite_ctx *ctx);
 uint32_t kite_fft_len(const kite_ctx *ctx);
 const char *kite_backend_name(const kite_ctx *ctx);
+// 1 if the backend's arithmetic reports no round-off (CUDA): an error in it is not seen as a high
+// round-off, so a result outside a Gerbicz check needs a second run at another variant.
+int kite_exact(const kite_ctx *ctx);
+uint32_t kite_variant(const kite_ctx *ctx);
 // GPU: the number of tests of this size to run at once for the most throughput, measured the
 // first time on this GPU (about 15 s) and cached in ~/.kite/cuda_tests.txt. 1 without CUDA.
 // The measurements are only right with nothing else running on the GPU.

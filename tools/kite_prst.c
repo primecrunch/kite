@@ -348,6 +348,54 @@ static kite_ctx *open_ctx(const args *A, kite_opts *o, int edge) {
     return kite_ctx_new(A->k, A->n, -1, o);
 }
 
+static kite_ctx *open_ctx_variant(const args *A, kite_opts *o, uint32_t variant) {
+    memset(o, 0, sizeof *o);
+    o->backend = env_backend();
+    o->threads = A->threads > 1 ? (uint32_t)A->threads : 1;
+    o->variant = variant;
+    return kite_ctx_new(A->k, A->n, -1, o);
+}
+
+// Checks the products just saved under prefix, as the server's check will: build the certificate
+// from them and verify it, both at the given variant, so on CUDA in other arithmetic than the
+// compression's. 0 if the certificate verifies, 1 if not, -1 if it could not be run. Leaves the
+// points and products; removes the certificate it wrote.
+static int check_products(const args *A, const char *prefix, uint32_t variant) {
+    kite_opts o;
+    kite_ctx *ctx = open_ctx_variant(A, &o, variant);
+    if (!ctx) return -1;
+    uint64_t built = 0, verified = 0;
+    uint32_t M = 0;
+    char cert[1300];
+    snprintf(cert, sizeof cert, "%s.cert", prefix);
+    int rc = pp_build_cert(ctx, A->k, A->n, A->a, A->proof_count, prefix, 1, &built) ? -1
+           : pp_verify_cert(ctx, A->k, A->n, cert, &verified, &M) ? -1
+           : verified != built;
+    remove(cert);
+    kite_ctx_free(ctx);
+    return rc;
+}
+
+static void remove_products(const char *prefix, int count) {
+    for (int i = 0; (1 << i) < count; i++) {
+        char path[1300];
+        snprintf(path, sizeof path, "%s.prod.%d", prefix, i);
+        remove(path);
+        snprintf(path, sizeof path, "%s.prod.%d.md5", prefix, i);
+        remove(path);
+    }
+}
+
+static void remove_points(const char *prefix, int count) {
+    for (int i = 1; i < count; i++) {
+        char path[1300];
+        snprintf(path, sizeof path, "%s.proof.%d", prefix, i);
+        remove(path);
+        snprintf(path, sizeof path, "%s.proof.%d.md5", prefix, i);
+        remove(path);
+    }
+}
+
 static void announce_fft(const args *A, kite_ctx *ctx) {
     char lab[32];
     fft_label(kite_fft_len(ctx), lab, sizeof lab);
@@ -667,10 +715,34 @@ static int run_fermat(const args *A) {
         double t = now();
         kite_ctx *c2 = open_ctx(A, &o, 0);
         uint64_t raw = 0;
+        // On an exact backend (CUDA) nothing in the compression would show a wrong product: there
+        // is no round-off to read. Up to 0.1.34 two primes near their bound gave wrong products
+        // with the right residue, and the server's check failed (7777 and 9987 at n ~2.05-2.29M).
+        // So keep the points, check the products in other arithmetic, and compress again in that
+        // arithmetic if they fail.
+        int check = c2 && kite_exact(c2);
         int prc = c2 ? pp_save_products(c2, A->k, A->n, A->a, A->proof_count, R.prefix,
-                                        A->proof_keep, &S->abort_flag, &raw)
+                                        check || A->proof_keep, &S->abort_flag, &raw)
                      : -1;
         if (c2) kite_ctx_free(c2);
+        if (!prc && check) {
+            int bad = check_products(A, R.prefix, 1);
+            if (bad) {  // a build that fails outright (a zero certificate) is a bad product too
+                out("%s proof products failed their check; compressing again.\n", A->expr);
+                remove_products(R.prefix, A->proof_count);
+                kite_ctx *c3 = open_ctx_variant(A, &o, 1);
+                prc = c3 ? pp_save_products(c3, A->k, A->n, A->a, A->proof_count, R.prefix, 1,
+                                            &S->abort_flag, &raw)
+                         : -1;
+                if (c3) kite_ctx_free(c3);
+                if (!prc) bad = check_products(A, R.prefix, 2);
+            }
+            if (!prc && bad) {
+                out("%s proof products failed their check again.\n", A->expr);
+                prc = -1;
+            }
+            if (!prc && !A->proof_keep) remove_points(R.prefix, A->proof_count);
+        }
         free(R.pos);
         if (prc == PP_ABORTED) {
             out("Terminating...\n");

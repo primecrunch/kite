@@ -1428,14 +1428,18 @@ static uint64_t transform_len(uint32_t Ly, uint32_t *radix, uint32_t *logm) {
 // 7777*2^n-1 on two primes at b = 22 failed its Gerbicz checks from n = 2,280,593, at 0.9928 of
 // the limit (kite 0.1.33, RTX 5070), every redo repeating the same wrong squaring; everything up
 // to 0.9927 had passed. b = 21 there has the same transform length and pieces, at 0.26.
+#ifndef SIZE_HEADROOM  // a test build can set it (1.0 is 0.1.33 and before)
 #define SIZE_HEADROOM 0.9
+#endif
 
 // Digit size and transform length for field tp (two primes, else Goldilocks). The length is the
 // shortest the largest exact b allows. Then, among the b that keep that length and k_reduce's
 // piece count, the largest at or below SIZE_HEADROOM of the limit, if any: the transform costs
 // the same, M grows a few percent (b 22 to 21 at 2^18: 0.5% slower), and the coefficients keep
 // a margin. Two primes need at most 2^21 points per radix part; past that st->tp comes back 0.
-static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp) {
+// drop takes that many bits off the digit size after the choice: a different representation,
+// for a run that checks another (kite_opts.variant), and further inside the bound.
+static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     uint64_t n = ctx->n;
     int kbits = ilog2(ctx->k) + 1;
     st->tp = tp;
@@ -1466,14 +1470,23 @@ static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp) {
                 break;
             }
         }
+        if (drop) {
+            st->b = st->b > 12 + drop ? st->b - drop : 12;
+            size_use(st->tp, n, kbits, st->b, &st->M, &st->Ly);
+            transform_len(st->Ly, &st->radix, &st->logm);
+            if (st->tp && st->logm > 21) {
+                st->tp = 0;
+                continue;
+            }
+        }
         st->d = st->M * st->b - (uint32_t)n;
         break;
     }
 }
 
-// Set st up for field tp (choose_size may fall back to Goldilocks).
-static int setup(kite_ctx *ctx, cuda_state *st, int tp) {
-    choose_size(ctx, st, tp);
+// Set st up for field tp (choose_size may fall back to Goldilocks), drop bits off the digit size.
+static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
+    choose_size(ctx, st, tp, drop);
     if (st->logm > 26) return -1;
     st->P = st->radix << st->logm;
     st->nch = st->P / CHUNK;
@@ -1599,9 +1612,9 @@ static int field_choice(const kite_ctx *ctx, char *key, size_t len) {
     cuda_state ts, gs;  // the two candidates' sizes, for the cache key
     memset(&ts, 0, sizeof ts);
     memset(&gs, 0, sizeof gs);
-    choose_size(ctx, &ts, 1);
+    choose_size(ctx, &ts, 1, 0);
     if (!ts.tp) return 0;  // too long for two primes
-    choose_size(ctx, &gs, 0);
+    choose_size(ctx, &gs, 0, 0);
     // kite's version in the key, so a release with different kernels measures again
     snprintf(key, len, "kite-%s|%s|tp:%u*2^%u|gold:%u*2^%u", KITE_VERSION, device_name(), ts.radix,
              ts.logm, gs.radix, gs.logm);
@@ -1625,13 +1638,27 @@ static int cuda_init(kite_ctx *ctx) {
     ctx->bk = a;
     char key[400];
     int choice = field_choice(ctx, key, sizeof key);
-    if (choice >= 0) return setup(ctx, a, choice);
-    if (setup(ctx, a, 1)) return -1;
+    if (ctx->variant) {
+        // A run checking another (kite_opts.variant): odd variants take the other field where
+        // both fit, and every two steps a bit off the digit size, so variant v and v + 1 never
+        // share their arithmetic. Where only Goldilocks fits, each variant is its own digit size.
+        // Untimed: when the usual field is not yet measured, it is taken as two primes, which
+        // setup tries first. The cost is a slower transform for the length of the check.
+        cuda_state ts;
+        memset(&ts, 0, sizeof ts);
+        choose_size(ctx, &ts, 1, 0);
+        uint32_t v = ctx->variant;
+        if (!ts.tp) return setup(ctx, a, 0, v);
+        int usual = choice >= 0 ? choice : 1;
+        return setup(ctx, a, (v & 1) ? !usual : usual, v >> 1);
+    }
+    if (choice >= 0) return setup(ctx, a, choice, 0);
+    if (setup(ctx, a, 1, 0)) return -1;
     double us_tp = time_squarings(ctx), us_gold = 0;  // a first reading, to size the timings
     cuda_state *b = (cuda_state *)calloc(1, sizeof *b);
     if (!b) return -1;
     ctx->bk = b;
-    if (setup(ctx, b, 0)) {
+    if (setup(ctx, b, 0, 0)) {
         release(b);
         free(b);
         ctx->bk = a;
@@ -2336,7 +2363,7 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
     if (field < 0) return 0;
     cuda_state st;
     memset(&st, 0, sizeof st);
-    choose_size(&c, &st, field);
+    choose_size(&c, &st, field, 0);
     tests_key(&st, key, sizeof key);
     return tests_lookup(key);
 }

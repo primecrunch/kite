@@ -196,6 +196,9 @@ static int llr_run(uint64_t k, uint64_t n, uint32_t P, const kite_llr_opts *o, u
                    int run, const uint64_t *prev, uint64_t *out, kite_llr_result *res) {
     kite_opts fo = o->fft;
     if (fft_len) fo.fft_len = fft_len;
+    // Each run its own variant: CUDA ignores fft_len, so without it a confirmation run would do
+    // the same arithmetic as the run it confirms and repeat any error in it.
+    fo.variant = o->fft.variant + (uint32_t)run;
     double maxround = o->max_roundoff > 0 ? o->max_roundoff : 0.40;
     double ck_secs = o->checkpoint_secs > 0 ? o->checkpoint_secs : 600;
     uint64_t total = n - 1;  // doublings

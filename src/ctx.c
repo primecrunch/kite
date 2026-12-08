@@ -335,6 +335,7 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
            : o && o->edge   ? kite_choose_fft_len_edge(k, n)
                             : kite_choose_fft_len(k, n);
     ctx->threads = o && o->threads ? o->threads : 1;
+    ctx->variant = o ? o->variant : 0;
     ctx->plan_order = o && o->plan_order ? (o->plan_order - 1) & 3 : kite_tuned_plan_order(ctx->L);
     ctx->rows = o && o->rows ? o->rows : kite_tuned_rows(ctx->L);
     ctx->err_every = 1;
@@ -412,6 +413,8 @@ void kite_ctx_free(kite_ctx *ctx) {
 
 uint32_t kite_fft_len(const kite_ctx *ctx) { return ctx->L; }
 const char *kite_backend_name(const kite_ctx *ctx) { return ctx->ops->name; }
+int kite_exact(const kite_ctx *ctx) { return ctx->ops->exact; }
+uint32_t kite_variant(const kite_ctx *ctx) { return ctx->variant; }
 
 #ifdef KITE_HAVE_CUDA
 int kite_cuda_best_tests(uint64_t k, uint64_t n);
