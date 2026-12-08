@@ -455,6 +455,23 @@ correctness on the 5070 in orca.
       spread; moving rows changes which threads wait, not the block's time.
     - Radix 3 fused at Gu = 7 once the C = 32 pad words go: 3.3% slower (see 2). Off.
     - Kernel parameter size (about 550 bytes a launch): small next to the launch. Not pursued.
+12. [x] **Headroom under the coefficient bound** (2026-12-08, branch `cuda-headroom`). After 9,
+    7777·2^n−1 from n = 2,280,593 to the top of the b = 22 band (2,297,218) ran two primes at
+    up to 99.2% of the CRT bound. Some n failed the Gerbicz check six times running (error −3),
+    and the retry at "the next larger FFT length" repeats the same b and P on CUDA, so the test
+    gave up. primecrunch orca stopped on it. `choose_size` now finds the largest exact b and its
+    length, then walks b down while the length and the reduction's piece count stay the same,
+    and takes the first b at or under 90% of the bound (`SIZE_HEADROOM`). The length never grows,
+    so only b changes: 6% of two-prime sizes and 8% of Goldilocks sizes. The highest two-prime
+    use left is 94.4%, at band tops where no smaller b fits the same length. Goldilocks still
+    reaches 100% at some sizes (7777, n = 3,140,056, b = 24); no failure seen there yet.
+    Cost: at 7777·2^2281113−1 (b 22 to 21 at 2^18), orca builds, ABBA BAAB, 20 s: 4 at once
+    108.8k to 108.2k (−0.5%, ranges 108.6 to 108.9 and 108.1 to 108.3), one test −0.2%. That is
+    7.9's +0.5% for b 21 to 22 at 2.2M given back, from 22/21 as many digits to carry.
+    2393·2^1927265−1 (unchanged b) 154.2 both. Checked: CUDA ctest 6/6; two primes on the branch
+    finish 2,280,593, 2,280,599, 2,280,605 and 2,281,113 with the Goldilocks residues (60.8 s
+    against 67 s on Goldilocks); residues identical to base at 2,250,001 (two primes, b 22 to 21)
+    and 786,287 (Goldilocks, b 25 to 24).
 
 ## 8. Release toolchain
 

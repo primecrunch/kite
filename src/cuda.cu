@@ -1384,24 +1384,82 @@ static int gold_setup(cuda_state *st) {
     return 0;
 }
 
-// Digit size and transform length for field tp (two primes, else Goldilocks). Two primes need
-// at most 2^21 points per radix part; past that st->tp comes back 0.
+// k_reduce's pieces for a centred coefficient's bits with its sign: |z| < p0*p1/2 < 2^59, or
+// 2^63; b >= 12, so 3 to 6
+static int red_pieces_for(int tp, uint32_t b) {
+    int np = (int)(((tp ? 60 : 64) + b - 1) / b);
+    return np < 3 ? 3 : np;
+}
+
+// The digits and product length for digit size b: M digits, Ly product coefficients that can be
+// nonzero, and the share of the field's limit the worst coefficient can reach (below 1 is exact).
+// Carried digits satisfy |digit| <= B = 2^(b-1) + 2; fold 2 can leave up to 16 digits at most 3B.
+// A coefficient is a sum of at most Ly products, so it is bounded by Ly*B^2 + 2*16*3B*B, and
+// centring the result needs it below half the modulus (p/2 for Goldilocks, p0*p1/2 for two
+// primes; 0.999 for floating-point slack).
+static double size_use(int tp, uint64_t n, int kbits, uint32_t b, uint32_t *M, uint32_t *Ly) {
+    double lim = 0.999 * (tp ? (double)TP_P0 * TP_P1 / 2 : (double)P_MOD / 2);
+    *M = (uint32_t)((n + b - 1) / b);
+    *Ly = *M + 4 + (kbits + b - 1) / b;
+    double B = ldexp(1.0, (int)b - 1) + 2;
+    return (*Ly + 96.0) * B * B / lim;
+}
+
+// The transform length for Ly coefficients: P = r*2^m >= 2*Ly - 1, the smallest over r in
+// {1, 3, 5} (KITE_CUDA_RADIX forces one); 2^m >= 4096 because k_carry1 blocks cover
+// CARRY_T * CHUNK digits.
+static uint64_t transform_len(uint32_t Ly, uint32_t *radix, uint32_t *logm) {
+    uint32_t force_r = env_u32("KITE_CUDA_RADIX", 0);
+    uint64_t need = 2 * (uint64_t)Ly - 1, bestP = 0;
+    for (uint32_t r = 1; r <= 5; r += 2) {
+        if (force_r && r != force_r) continue;
+        uint32_t m = 12;
+        while ((uint64_t)r << m < need) m++;
+        if (!bestP || ((uint64_t)r << m) < bestP) {
+            bestP = (uint64_t)r << m;
+            *radix = r;
+            *logm = m;
+        }
+    }
+    return bestP;
+}
+
+// The largest share of the limit choose_size uses when a smaller digit size keeps the length.
+// 7777*2^n-1 on two primes at b = 22 failed its Gerbicz checks from n = 2,280,593, at 0.9928 of
+// the limit (kite 0.1.33, RTX 5070), every redo repeating the same wrong squaring; everything up
+// to 0.9927 had passed. b = 21 there has the same transform length and pieces, at 0.26.
+#define SIZE_HEADROOM 0.9
+
+// Digit size and transform length for field tp (two primes, else Goldilocks). The length is the
+// shortest the largest exact b allows. Then, among the b that keep that length and k_reduce's
+// piece count, the largest at or below SIZE_HEADROOM of the limit, if any: the transform costs
+// the same, M grows a few percent (b 22 to 21 at 2^18: 0.5% slower), and the coefficients keep
+// a margin. Two primes need at most 2^21 points per radix part; past that st->tp comes back 0.
 static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp) {
-    uint64_t k = ctx->k, n = ctx->n;
-    int kbits = ilog2(k) + 1;
+    uint64_t n = ctx->n;
+    int kbits = ilog2(ctx->k) + 1;
     st->tp = tp;
     for (;;) {
-        // Largest b whose worst convolution coefficient stays below half the modulus, which is
-        // what centring the result needs (p/2 for Goldilocks, p0*p1/2 for two primes; 0.999 for
-        // floating-point slack). Carried digits satisfy |digit| <= B = 2^(b-1) + 2; fold 2 can
-        // leave up to 16 digits at most 3B. A coefficient is a sum of at most Ly products, so it
-        // is bounded by Ly*B^2 + 2*16*3B*B.
-        double lim = 0.999 * (st->tp ? (double)TP_P0 * TP_P1 / 2 : (double)P_MOD / 2);
+        uint32_t M = 0, Ly = 0;
         for (uint32_t b = 28; b >= 12; b--) {
-            uint32_t M = (uint32_t)((n + b - 1) / b);
-            uint32_t Ly = M + 4 + (kbits + b - 1) / b;
-            double B = ldexp(1.0, (int)b - 1) + 2;
-            if ((Ly + 96.0) * B * B < lim || b == 12) {
+            if (size_use(st->tp, n, kbits, b, &M, &Ly) < 1 || b == 12) {
+                st->b = b;
+                st->M = M;
+                st->Ly = Ly;
+                break;
+            }
+        }
+        uint64_t P = transform_len(st->Ly, &st->radix, &st->logm);
+        if (st->tp && st->logm > 21) {
+            st->tp = 0;
+            continue;
+        }
+        int np = red_pieces_for(st->tp, st->b);
+        for (uint32_t b = st->b; b >= 12; b--) {
+            uint32_t r, m;
+            double use = size_use(st->tp, n, kbits, b, &M, &Ly);
+            if (transform_len(Ly, &r, &m) != P || red_pieces_for(st->tp, b) != np) break;
+            if (use <= SIZE_HEADROOM) {
                 st->b = b;
                 st->M = M;
                 st->Ly = Ly;
@@ -1409,24 +1467,6 @@ static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp) {
             }
         }
         st->d = st->M * st->b - (uint32_t)n;
-        // P = r*2^m >= 2*Ly - 1, the smallest over r in {1, 3, 5} (KITE_CUDA_RADIX forces
-        // one); 2^m >= 4096 because k_carry1 blocks cover CARRY_T * CHUNK digits
-        uint32_t force_r = env_u32("KITE_CUDA_RADIX", 0);
-        uint64_t need = 2 * (uint64_t)st->Ly - 1, bestP = 0;
-        for (uint32_t r = 1; r <= 5; r += 2) {
-            if (force_r && r != force_r) continue;
-            uint32_t m = 12;
-            while ((uint64_t)r << m < need) m++;
-            if (!bestP || ((uint64_t)r << m) < bestP) {
-                bestP = (uint64_t)r << m;
-                st->radix = r;
-                st->logm = m;
-            }
-        }
-        if (st->tp && st->logm > 21) {
-            st->tp = 0;
-            continue;
-        }
         break;
     }
 }
@@ -1444,10 +1484,7 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp) {
         if (st->Lw > st->P) st->Lw = st->P;
         st->nchw = st->Lw / CHUNK;
     }
-    // k_reduce's pieces for a centred coefficient's bits with its sign: |z| < p0*p1/2 < 2^59,
-    // or 2^63; b >= 12, so 3 to 6
-    st->np = (int)(((st->tp ? 60 : 64) + st->b - 1) / st->b);
-    if (st->np < 3) st->np = 3;
+    st->np = red_pieces_for(st->tp, st->b);
     st->pinv = h_pow(st->P, P_MOD - 2);
     st->nt = env_u32("KITE_CUDA_T", 256);
     st->prof = (int)env_u32("KITE_CUDA_PROF", 0);
