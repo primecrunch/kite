@@ -286,6 +286,7 @@ __global__ void __launch_bounds__((1 << (G - 4)) * C * R)
     tf += (size_t)q * tl;
     ti += (size_t)q * tl;
     if constexpr (R == 1) {
+        (void)sl, (void)tt, (void)SHW;  // the radix stage's; nvcc warns of them per instantiation
         tp_cols<G, C, false>(smt, xb, dig ? dig + base0 : NULL, base0, col, st, tf, ti, cw, cwi,
                              freq, mode, lim, q, t);
     } else {

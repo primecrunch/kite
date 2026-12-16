@@ -721,8 +721,15 @@ __device__ __forceinline__ void red_pieces(int64_t z, uint32_t b, int64_t bias, 
     p[NP - 1] = y >> ((NP - 2) * b);
 }
 
+// 5 blocks an SM: 240 on a 5070, one wave to n = 5M. sm_75 has at most 1024 threads an SM, so
+// 5 blocks of 256 cannot fit; ptxas dropped the hint there with a warning, so it gets none.
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
+#define RED_BOUNDS __launch_bounds__(RED_N)
+#else
+#define RED_BOUNDS __launch_bounds__(RED_N, 5)
+#endif
 template <bool TPIN, int NP>
-__global__ void __launch_bounds__(RED_N, 5)  // 5 blocks an SM: 240 on a 5070, one wave to n = 5M
+__global__ void RED_BOUNDS
     k_reduce(const uint32_t *w, const uint64_t *zc, uint32_t P, uint32_t M, uint32_t d, int64_t k,
              uint32_t b, void *rv, uint32_t lim, uint64_t n, uint32_t inv, uint32_t invs,
              int64_t *bcar, unsigned *flags, unsigned long long *ctr, int *err) {
