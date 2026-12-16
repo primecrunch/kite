@@ -461,7 +461,7 @@ correctness on the 5070 in orca.
     and the retry at "the next larger FFT length" repeats the same b and P on CUDA, so the test
     gave up. primecrunch orca stopped on it. `choose_size` now finds the largest exact b and its
     length, then walks b down while the length and the reduction's piece count stay the same,
-    and takes the first b at or under 90% of the bound (`SIZE_HEADROOM`). The length never grows,
+    and takes the first b at or under 90% of the bound (`KITE_CUDA_HEADROOM`, then `SIZE_HEADROOM`). The length never grows,
     so only b changes: 6% of two-prime sizes and 8% of Goldilocks sizes. The highest two-prime
     use left is 94.4%, at band tops where no smaller b fits the same length. Goldilocks still
     reaches 100% at some sizes (7777, n = 3,140,056, b = 24); no failure seen there yet.
@@ -472,6 +472,15 @@ correctness on the 5070 in orca.
     finish 2,280,593, 2,280,599, 2,280,605 and 2,281,113 with the Goldilocks residues (60.8 s
     against 67 s on Goldilocks); residues identical to base at 2,250,001 (two primes, b 22 to 21)
     and 786,287 (Goldilocks, b 25 to 24).
+13. [x] **Loaded values had unsigned digits** (2026-12-16, branch `cuda-balanced-set-value`). The
+    cause of 12's failures. `cuda_set_value` wrote digits in [0, 2^b), not balanced, while
+    `size_use` bounds coefficients for |digit| <= 2^(b-1) + 2. Unsigned digits average 2^(b-1),
+    so the first product after any `kite_set_limbs` (prp.c's `s->r`, checkpoint loads, the tail,
+    `pp_to_num`, LLR) has middle coefficients averaging about the bound itself, and at 99.2% use
+    about half of the data wraps. prp.c's `s->r` is a fixed value, so the failure repeated on
+    every attempt. Now balanced on the host with a carry. The 90% headroom stays (0.5% cost);
+    `SIZE_HEADROOM` became `KITE_CUDA_HEADROOM` (percent, runtime) so ctest `headroom_cuda` can
+    run 7777·2^2281113−1 at 100: it passes with the fix and fails (2 Gerbicz errors) without.
 
 ## 8. Release toolchain
 

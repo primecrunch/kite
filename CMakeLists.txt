@@ -200,5 +200,10 @@ if(KITE_HAVE_CUDA)
   add_test(NAME gerbicz_fault_cuda COMMAND $<TARGET_FILE:kite> prp 1203 90001 --backend cuda --fault 50000 --expect 4BE9F1953E350085)
   add_test(NAME tail_fault_cuda COMMAND $<TARGET_FILE:kite> prp 1203 90001 --backend cuda --fault 90001 --expect 4BE9F1953E350085)
   add_test(NAME llr_prime_3_26459_cuda COMMAND $<TARGET_FILE:kite> llr 3 26459 --backend cuda --expect prime)
+  # A value loaded from the host (kite_set_limbs) squared at the coefficient bound: with unsigned
+  # digits (0.1.31 to 0.1.35) this n failed its Gerbicz checks at 100% headroom
+  add_test(NAME headroom_cuda COMMAND $<TARGET_FILE:kite> prp 7777 2281113 --backend cuda --expect 407C90E1175F8AF7)
+  set_tests_properties(headroom_cuda PROPERTIES ENVIRONMENT "KITE_CUDA_FIELD=tp;KITE_CUDA_HEADROOM=100"
+                       FAIL_REGULAR_EXPRESSION "gerbicz_errors [1-9]|fft_retries [1-9]")
   add_test(NAME llr_composite_9357_20000_cuda COMMAND $<TARGET_FILE:kite> llr 9357 20000 --backend cuda --expect DC52061161A0DE1C)
 endif()

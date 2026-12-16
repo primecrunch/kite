@@ -1427,14 +1427,14 @@ static uint64_t transform_len(uint32_t Ly, uint32_t *radix, uint32_t *logm) {
 // The largest share of the limit choose_size uses when a smaller digit size keeps the length.
 // 7777*2^n-1 on two primes at b = 22 failed its Gerbicz checks from n = 2,280,593, at 0.9928 of
 // the limit (kite 0.1.33, RTX 5070), every redo repeating the same wrong squaring; everything up
-// to 0.9927 had passed. b = 21 there has the same transform length and pieces, at 0.26.
-#ifndef SIZE_HEADROOM  // a test build can set it (1.0 is 0.1.33 and before)
-#define SIZE_HEADROOM 0.9
-#endif
+// to 0.9927 had passed. b = 21 there has the same transform length and pieces, at 0.26. The cause
+// was cuda_set_value loading unsigned digits (fixed in 0.1.36); the margin stays. Percent;
+// KITE_CUDA_HEADROOM=100 is 0.1.33 and before, which the headroom_cuda test runs.
+static double size_headroom(void) { return env_u32("KITE_CUDA_HEADROOM", 90) / 100.0; }
 
 // Digit size and transform length for field tp (two primes, else Goldilocks). The length is the
 // shortest the largest exact b allows. Then, among the b that keep that length and k_reduce's
-// piece count, the largest at or below SIZE_HEADROOM of the limit, if any: the transform costs
+// piece count, the largest at or below size_headroom() of the limit, if any: the transform costs
 // the same, M grows a few percent (b 22 to 21 at 2^18: 0.5% slower), and the coefficients keep
 // a margin. Two primes need at most 2^21 points per radix part; past that st->tp comes back 0.
 // drop takes that many bits off the digit size after the choice: a different representation,
@@ -1463,7 +1463,7 @@ static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp, uint32_t dr
             uint32_t r, m;
             double use = size_use(st->tp, n, kbits, b, &M, &Ly);
             if (transform_len(Ly, &r, &m) != P || red_pieces_for(st->tp, b) != np) break;
-            if (use <= SIZE_HEADROOM) {
+            if (use <= size_headroom()) {
                 st->b = b;
                 st->M = M;
                 st->Ly = Ly;
@@ -2189,12 +2189,20 @@ static void cuda_get_value(kite_ctx *ctx, const kite_num *x, uint64_t *v) {
     free(m);
 }
 
-// V in [0, N) -> b-bit GPU digits
+// V in [0, N) -> balanced b-bit GPU digits. size_use's bound assumes |digit| <= 2^(b-1) + 2;
+// unsigned digits in [0, 2^b) average 2^(b-1), so the first product after a load averaged that
+// bound itself and wrapped near it (7777*2^2281113-1 on two primes, kite 0.1.31 to 0.1.33).
+// V < N < 2^(Ly*b - b), so the top digit takes the last carry.
 static void cuda_set_value(kite_ctx *ctx, kite_num *x, const uint64_t *v) {
     cuda_state *st = ST(ctx);
     memset(st->hbuf, 0, (size_t)st->P * 8);
-    for (uint32_t i = 0; i < st->Ly; i++)
-        st->hbuf[i] = kite_limbs_get_bits(v, ctx->nlimbs, (uint64_t)i * st->b, st->b);
+    const int64_t half = (int64_t)1 << (st->b - 1);
+    int64_t carry = 0;
+    for (uint32_t i = 0; i < st->Ly; i++) {
+        int64_t d = (int64_t)kite_limbs_get_bits(v, ctx->nlimbs, (uint64_t)i * st->b, st->b) + carry;
+        carry = d >= half;
+        st->hbuf[i] = (uint64_t)(carry ? d - 2 * half : d);
+    }
     if (st->tp)  // narrow in place, from the bottom up (b <= 28, so the digits fit)
         for (uint32_t i = 0; i < st->P; i++) ((tdig_t *)st->hbuf)[i] = (tdig_t)st->hbuf[i];
     CK(cudaMemcpyAsync(x->g, st->hbuf, (size_t)st->P * dig_bytes(st), cudaMemcpyHostToDevice, st->s));
