@@ -459,6 +459,9 @@ correctness on the 5070 in orca.
    0.1.38's gain there. Checked with graphs of 32: 2393*2^1000000-1 and 2393*2^1927265-1 RES64 as
    base, no Gerbicz errors; kite-prst with 64 proof points at 1M, RES64 and raw certificate RES64
    (06D652B310EF6FF6) as base; CUDA ctest.
+   0.1.39 left the host's tests-at-once measurement (`conc_run`, which `-gpu-tests` and the
+   count choice use) squaring one `kite_square` at a time, so `KITE_CUDA_GRAPH_N` did not reach
+   it; 0.1.40 has it call `kite_square_n` as the PRP loop does. At N = 1 that is the same loop.
    **Needs:** 4060 Laptop (3C), Windows and WSL2, `KITE_CUDA_GRAPH_N` 1 against 32.
 7. [x] **Skip the zero slices on the first forward pass.** Digits above about P/2 are zero, so for
    radix 3 slice 2, and for radix 5 slices 3 and 4, are zero going into `tp_dft_odd`.

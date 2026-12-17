@@ -2402,7 +2402,7 @@ static void *conc_run(void *a) {
     kite_num *x = kite_num_new(c->ctx);
     kite_set_u64(c->ctx, x, 3);
     pthread_barrier_wait(c->start);
-    for (uint64_t i = 0; i < c->iters; i++) kite_square(c->ctx, x);
+    kite_square_n(c->ctx, x, c->iters);  // as the PRP loop squares, so graph batches count
     uint64_t *l = (uint64_t *)malloc(kite_limbs(c->ctx) * 8);
     kite_get_limbs(c->ctx, x, l);  // waits for the stream
     free(l);

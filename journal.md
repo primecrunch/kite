@@ -2755,4 +2755,5 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Plumbing: an optional `square_n` backend op behind `kite_square_n`, CUDA graphs keyed by (in, out, count), and the PRP loop on an exact backend squaring runs at once up to the next proof point, fault injection or block end. Checked by residues and a proof certificate equal to base.
 - Off by default (KITE_CUDA_GRAPH_N=1). Windows may gain from it, since there every graph launch is still a trip through the display driver; 3C-714 to measure.
 - Blog angle: a cost that shows per operation can be per launch or per step inside the launch, and batching tells them apart. Here 32 squarings to a graph made the whole 2 us disappear, so it was all launch.
+- 0.1.40: the host's tests-at-once measurement (`-gpu-tests`, and the count the client runs at) still squared one at a time, so it ignored the batch size; it now calls kite_square_n like the PRP loop. Checked ABBA on the 5070 with `-gpu-tests`: graphs off 180.3k/179.8k against graphs of 32 181.2k/181.0k at n = 1M, 7 at once; 83.8k/83.5k against 83.7k/83.7k at 1.93M, 4 at once. Level, as with `kite throughput`.
 
