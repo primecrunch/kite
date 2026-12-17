@@ -2742,3 +2742,10 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Also out of date in the review: the SNAP copies (7.3) were already skipped on exact backends on main.
 - Blog angle: "use CUDA Graphs" is standard advice, and the gain it promises is the launch overhead it removes. Where that overhead is small (native Linux, 1.2 us a launch), the graph's own scheduling between nodes can cost more than it saves: 2 us a squaring here. The same binary can be 2.5x faster on one OS and 5% slower on another, so the advice holds only where it was measured.
 
+## 2026-12-17 20:40 UTC: graphs on by default where launches go through the Windows driver (0.1.38)
+
+- 3C-714 measured 0.1.37 on an RTX 4060 Laptop: graphs take native Windows from 20.4k to 60.7k squarings a second at n = 1M (+197%) and 17.3k to 30.8k at 1.93M (+78%); WSL2 +60% and +26%. Without graphs, native Windows picked 1 test at once: a second test added nothing because the host could not launch kernels fast enough to feed the card.
+- 0.1.38 turns graphs on for Windows builds, and on Linux when /dev/dxg exists, which is how WSL2 reaches the Windows GPU driver (3C's suggestion). Native Linux stays off, where the 5070 is 0.7 to 5% slower with them. KITE_CUDA_GRAPH still overrides either way.
+- Not done: graphs of several squarings. 3C expects them to help native Linux too; the 5070's extra 2 us a squaring might be between nodes rather than per launch, in which case batching would not recover it. Needs a measurement first.
+- Blog angle, now with both halves measured: one optimisation, one binary, +197% on Windows, -5% on Linux, on the same kind of card. The right default is per platform, and a file in /dev decides it.
+

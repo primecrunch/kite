@@ -390,7 +390,7 @@ correctness on the 5070 in orca.
    identical to base at 1M, 1.7M, 1.93M, 3.4M, 3.5M, 4.67M, Goldilocks at 1M, 3.5M with
    G0 = 8, 10 and 12, and 1.93M with `KITE_CUDA_FUSE=0`.
    **Needs:** 4060 Laptop (3C) for the gain there, against their prototype's.
-6. [~] **CUDA Graphs.** 4060 under WSL2, one test at n = 1M: 59.4 to 24.2 µs a squaring, 4 at once
+6. [x] **CUDA Graphs.** 4060 under WSL2, one test at n = 1M: 59.4 to 24.2 µs a squaring, 4 at once
    2.5× the tests an hour. That is WSL2 launch cost (their baseline is slower at 1M than at 1.93M);
    on native Linux the 5070 saves under 1 µs a squaring (1.2). Needs 5 first, and 3 for graphs of
    several squarings. Ship behind an env flag and have 3C measure.
@@ -419,6 +419,26 @@ correctness on the 5070 in orca.
    timeline of the gaps between kernels, base against graph, shows where). Default stays off
    until a Windows or WSL2 card measures it; if it wins there, turn it on for Windows builds only.
    **Needs:** 4060 Laptop (3C), WSL2 and the native Windows build, `KITE_CUDA_GRAPH=1` against 0.
+   **Measured by 3C-714** (2026-12-17, forum thread 120 comment 850): RTX 4060 Laptop, driver
+   617.71, idle, 0.1.37 `kite-prst -gpu-tests` ABBA, squarings a second at the count picked, the
+   two runs of each averaged:
+
+   | | n | graphs off | graphs on |
+   | --- | --- | --- | --- |
+   | native Windows | 1M | 20.4k (1 at once) | 60.7k (4), +197% |
+   | native Windows | 1.93M | 17.3k (1-2) | 30.8k (2-3), +78% |
+   | WSL2 | 1M | 42.7k (6-7) | 68.1k (4-5), +60% |
+   | WSL2 | 1.93M | 27.0k (4-6) | 34.2k (2), +26% |
+
+   Without graphs native Windows gains nothing from a second test (the host cannot launch fast
+   enough to keep the card busy), and WSL2's rates jump between counts; with graphs both scale and
+   the runs agree within 3%. Answers 5.3 as well: the 4060's odd tests-at-once behaviour under
+   WSL2 was launch cost. **0.1.38 turns graphs on by default for Windows builds and for Linux where
+   `/dev/dxg` exists (WSL2's path to the Windows driver), off on native Linux** (`graph_default`;
+   `KITE_CUDA_GRAPH` overrides). Checked: orca has no `/dev/dxg`, and nsys shows no graph launches
+   there by default. Open: graphs of several squarings (a `square_n` hook in prp.c), which 3C
+   suggests would also help native Linux; the 5070's 2 us a squaring may be per node rather than
+   per launch, so measure before believing it.
 7. [x] **Skip the zero slices on the first forward pass.** Digits above about P/2 are zero, so for
    radix 3 slice 2, and for radix 5 slices 3 and 4, are zero going into `tp_dft_odd`.
    **Needs:** 5070.

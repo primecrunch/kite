@@ -907,8 +907,9 @@ typedef struct {
     // sleeps on the one from PACE operations before, keeping PACE to 2*PACE queued.
     cudaEvent_t pace_ev[2];
     uint32_t pace_n, pace_i;
-    // KITE_CUDA_GRAPH=1: each squaring is one CUDA Graph launch (cuda_square). One graph for each
-    // (input, output) pair of digit buffers, since a squaring swaps x->g and r.
+    // Each squaring one CUDA Graph launch (cuda_square), by default on Windows and WSL2
+    // (graph_default). One graph for each (input, output) pair of digit buffers, since a squaring
+    // swaps x->g and r.
     int graph;
     struct {
         const void *in, *out;
@@ -959,6 +960,7 @@ static uint32_t env_u32(const char *name, uint32_t def) {
 }
 
 static void launch_up(const cuda_state *st, uint64_t *x, int mode, int flags, int prepare = 0);
+static uint32_t graph_default(void);
 
 // Setup's copies go on the context's own stream, never the legacy one, and setup waits on that
 // stream alone: a device-wide wait would hold the new test until every other test's queued work
@@ -1543,7 +1545,7 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     CK(cudaStreamCreateWithFlags(&st->s, cudaStreamNonBlocking));  // first: setup's copies use it
     for (int i = 0; i < 2; i++)
         CK(cudaEventCreateWithFlags(&st->pace_ev[i], cudaEventBlockingSync | cudaEventDisableTiming));
-    st->graph = (int)env_u32("KITE_CUDA_GRAPH", 0);
+    st->graph = (int)env_u32("KITE_CUDA_GRAPH", graph_default());
     if (st->tp) {
         // low group 2^G0, top group the rest: 2048, or 4096 from 2^20 points per part (RTX 5070:
         // 10% faster there, within 5% either way below)
@@ -2026,6 +2028,20 @@ static void tp_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
     reduce_product(ctx, x);
 }
 
+// Squarings as CUDA Graphs (square_graph) by default where kernel launches go through the Windows
+// display driver: a Windows build, or Linux under WSL2, which reaches the GPU through /dev/dxg.
+// RTX 4060 Laptop, kite-prst -gpu-tests at the count picked, graphs off to on: native Windows
+// 20.4k to 60.7k squarings a second at n = 1M, 17.3k to 30.8k at 1.93M; WSL2 42.7k to 68.1k and
+// 27.0k to 34.2k (3C-714, 2026-12-17). Native Linux keeps them off: 0.7 to 5% slower on the RTX
+// 5070. KITE_CUDA_GRAPH=0 or 1 overrides.
+static uint32_t graph_default(void) {
+#ifdef _WIN32
+    return 1;
+#else
+    return access("/dev/dxg", F_OK) == 0;
+#endif
+}
+
 // One squaring's kernels on st->s, swapping x->g and st->r.
 static void square_launch(kite_ctx *ctx, kite_num *x) {
     cuda_state *st = ST(ctx);
@@ -2059,7 +2075,7 @@ static void square_launch(kite_ctx *ctx, kite_num *x) {
     }
 }
 
-// A squaring as one graph launch instead of its 4 to 7 kernel launches (KITE_CUDA_GRAPH=1). Each
+// A squaring as one graph launch instead of its 4 to 7 kernel launches (see graph_default). Each
 // launch costs the host about 1.2 us on native Linux (RTX 5070, cuda-todo 1.2) but 4 to 6 us under
 // WSL2, where launches go through the Windows display driver: 3C-714's RTX 4060 Laptop ran 2.5x
 // the tests an hour with graphs at n = 1M. Every kernel argument is fixed for the context except
