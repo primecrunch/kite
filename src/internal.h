@@ -88,6 +88,9 @@ struct kite_backend_ops {
     // 1 for an exact (integer) transform: it never reports round-off, so kite_max_roundoff stays
     // 0 and callers need keep no copies for a round-off replay.
     int exact;
+    // Optional: count squarings at once (kite_square_n), for a backend that does a run of them
+    // faster than one at a time (CUDA: a graph of several squarings).
+    void (*square_n)(kite_ctx *ctx, kite_num *x, uint64_t count);
 };
 
 extern const kite_backend_ops kite_ref_ops;

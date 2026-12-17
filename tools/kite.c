@@ -78,9 +78,9 @@ static void *tp_worker(void *a) {
     while (atomic_load(t->ready) > 0) {}  // start together
     double t0 = now();
     uint64_t it = 0;
-    while (now() < t->deadline) {
-        kite_square_n(ctx, x, 4);
-        it += 4;
+    while (now() < t->deadline) {  // 64 a call, so a backend's batches of squarings fit
+        kite_square_n(ctx, x, 64);
+        it += 64;
     }
     t->secs = now() - t0;
     t->iters = it;

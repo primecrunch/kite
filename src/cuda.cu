@@ -913,9 +913,11 @@ typedef struct {
     int graph;
     struct {
         const void *in, *out;
+        uint32_t n;  // squarings in the graph
         cudaGraphExec_t g;
     } sqg[8];
     uint32_t nsqg;
+    uint32_t graph_n;  // squarings a graph in kite_square_n (KITE_CUDA_GRAPH_N, default 1)
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
     int tp;
     int tfuse;  // the radix (3 or 5) fused into the top group's kernel (k_tp), or 0
@@ -1546,6 +1548,8 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     for (int i = 0; i < 2; i++)
         CK(cudaEventCreateWithFlags(&st->pace_ev[i], cudaEventBlockingSync | cudaEventDisableTiming));
     st->graph = (int)env_u32("KITE_CUDA_GRAPH", graph_default());
+    st->graph_n = env_u32("KITE_CUDA_GRAPH_N", 1);
+    if (st->graph_n < 1) st->graph_n = 1;
     if (st->tp) {
         // low group 2^G0, top group the rest: 2048, or 4096 from 2^20 points per part (RTX 5070:
         // 10% faster there, within 5% either way below)
@@ -2082,35 +2086,53 @@ static void square_launch(kite_ctx *ctx, kite_num *x) {
 // the two digit buffers, so a graph is captured for each (x->g, r) pair the first time it comes up,
 // and replayed after. The capture is thread-local, so another thread's setup or cudaFree does not
 // invalidate it.
-static void square_graph(kite_ctx *ctx, kite_num *x) {
+// n squarings in one graph; each swaps x->g and r, so an odd n leaves them swapped.
+static void square_graph(kite_ctx *ctx, kite_num *x, uint32_t n) {
     cuda_state *st = ST(ctx);
     const void *in = x->g, *out = st->r;
     for (uint32_t i = 0; i < st->nsqg; i++)
-        if (st->sqg[i].in == in && st->sqg[i].out == out) {
+        if (st->sqg[i].in == in && st->sqg[i].out == out && st->sqg[i].n == n) {
             CK(cudaGraphLaunch(st->sqg[i].g, st->s));
-            x->g = st->r;
-            st->r = (uint64_t *)in;
+            if (n & 1) {
+                x->g = st->r;
+                st->r = (uint64_t *)in;
+            }
             return;
         }
-    if (st->nsqg == sizeof st->sqg / sizeof st->sqg[0]) return square_launch(ctx, x);
+    if (st->nsqg == sizeof st->sqg / sizeof st->sqg[0]) {
+        for (uint32_t j = 0; j < n; j++) square_launch(ctx, x);
+        return;
+    }
     cudaGraph_t g;
     cudaGraphExec_t e;
     CK(cudaStreamBeginCapture(st->s, cudaStreamCaptureModeThreadLocal));
-    square_launch(ctx, x);  // recorded, not run; swaps x->g and r as the graph will
+    for (uint32_t j = 0; j < n; j++) square_launch(ctx, x);  // recorded, not run; swaps as the graph will
     CK(cudaStreamEndCapture(st->s, &g));
     CK(cudaGraphInstantiate(&e, g, 0));
     CK(cudaGraphDestroy(g));
     st->sqg[st->nsqg].in = in;
     st->sqg[st->nsqg].out = out;
+    st->sqg[st->nsqg].n = n;
     st->sqg[st->nsqg++].g = e;
     CK(cudaGraphLaunch(e, st->s));
 }
 
 static void cuda_square(kite_ctx *ctx, kite_num *x) {
     cuda_state *st = ST(ctx);
-    if (st->graph && !st->prof) square_graph(ctx, x);
+    if (st->graph && !st->prof) square_graph(ctx, x, 1);
     else square_launch(ctx, x);
     pace(st);
+}
+
+// count squarings, graph_n to a graph where graphs are on (KITE_CUDA_GRAPH_N), the rest singly
+static void cuda_square_n(kite_ctx *ctx, kite_num *x, uint64_t count) {
+    cuda_state *st = ST(ctx);
+    uint32_t B = st->graph && !st->prof ? st->graph_n : 1;
+    for (; B > 1 && count >= B; count -= B) {
+        square_graph(ctx, x, B);
+        pace(st);
+    }
+    for (; count; count--) cuda_square(ctx, x);
 }
 
 static void cuda_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
@@ -2538,4 +2560,5 @@ extern "C" const kite_backend_ops kite_cuda_ops = {
     cuda_square,      cuda_mul,       cuda_mul_small, cuda_num_init, cuda_num_release,
     cuda_copy,        cuda_add,       cuda_sub,      cuda_get_value, cuda_set_value,
     1,  // exact: the NTT has no round-off
+    cuda_square_n,
 };

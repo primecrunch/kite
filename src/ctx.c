@@ -511,6 +511,7 @@ void kite_copy(kite_ctx *ctx, kite_num *dst, const kite_num *src) {
 void kite_square(kite_ctx *ctx, kite_num *x) { ctx->ops->square(ctx, x); }
 
 void kite_square_n(kite_ctx *ctx, kite_num *x, uint64_t count) {
+    if (ctx->ops->square_n) return ctx->ops->square_n(ctx, x, count);
     for (uint64_t i = 0; i < count; i++) ctx->ops->square(ctx, x);
 }
 

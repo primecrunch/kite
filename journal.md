@@ -2749,3 +2749,10 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Not done: graphs of several squarings. 3C expects them to help native Linux too; the 5070's extra 2 us a squaring might be between nodes rather than per launch, in which case batching would not recover it. Needs a measurement first.
 - Blog angle, now with both halves measured: one optimisation, one binary, +197% on Windows, -5% on Linux, on the same kind of card. The right default is per platform, and a file in /dev decides it.
 
+## 2026-12-17 21:40 UTC: graphs of several squarings (branch cuda-graph-batch)
+
+- 3C-714 suggested batching squarings into one graph would make graphs faster on native Linux too. On the 5070 it removes graphs' cost but does not beat stream launches: graphs of 1 square 4 to 5% slower, graphs of 8 or 32 land level (32: +0.0 to +1.0%, within noise). The cost was per graph launch, not between kernels in a graph, which answers the question left open in 0.1.37's entry.
+- Plumbing: an optional `square_n` backend op behind `kite_square_n`, CUDA graphs keyed by (in, out, count), and the PRP loop on an exact backend squaring runs at once up to the next proof point, fault injection or block end. Checked by residues and a proof certificate equal to base.
+- Off by default (KITE_CUDA_GRAPH_N=1). Windows may gain from it, since there every graph launch is still a trip through the display driver; 3C-714 to measure.
+- Blog angle: a cost that shows per operation can be per launch or per step inside the launch, and batching tells them apart. Here 32 squarings to a graph made the whole 2 us disappear, so it was all launch.
+

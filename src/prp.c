@@ -564,8 +564,23 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
                     pcb = pend.count;
                     jb = j;
                 }
-                square_at(&s, s.x, i);
-                i++;
+                // On an exact backend there is no round-off to check between squarings, so a run
+                // of them goes at once (kite_square_n; CUDA batches them into graphs), up to the
+                // block's end, the next proof point or the fault injection, whichever is first.
+                uint64_t run = 1;
+                if (s.exact && i >= CAREFUL_START) {
+                    run = B - j;
+                    if (pi < o.npoints && o.points[pi] > i && o.points[pi] - i < run) run = o.points[pi] - i;
+                    if (o.inject_fault_at > i && o.inject_fault_at - i < run) run = o.inject_fault_at - i;
+                }
+                if (run > 1) {
+                    kite_square_n(s.ctx, s.x, run);
+                    i += run;
+                    j += (uint32_t)run - 1;
+                } else {
+                    square_at(&s, s.x, i);
+                    i++;
+                }
                 if (o.inject_fault_at && i == o.inject_fault_at) {
                     kite_debug_corrupt(s.ctx, s.x);
                     o.inject_fault_at = 0;  // once

@@ -439,6 +439,27 @@ correctness on the 5070 in orca.
    there by default. Open: graphs of several squarings (a `square_n` hook in prp.c), which 3C
    suggests would also help native Linux; the 5070's 2 us a squaring may be per node rather than
    per launch, so measure before believing it.
+   **Graphs of several squarings** (branch `cuda-graph-batch`, 2026-12-17): `KITE_CUDA_GRAPH_N=B`
+   captures B squarings a graph in `kite_square_n` (new optional backend op `square_n`); default 1.
+   The PRP loop on an exact backend now squares a run at once with `kite_square_n`, up to the
+   block's end, the next proof point or the fault injection. `kite throughput` steps 64 squarings
+   a call (was 4) so the batches fit. 5070, orca build, same binary, order 0 1 8 32 32 8 1 0,
+   squarings a second, pairs averaged:
+
+   | | 1M one | 1M 7 at once | 1.93M one | 1.93M 4 at once |
+   | --- | --- | --- | --- | --- |
+   | no graphs | 56.7k | 177.5k | 42.4k | 82.6k |
+   | graphs of 1 | 54.0k (-4.8%) | 168.2k (-5.3%) | 40.7k (-4.1%) | 79.5k (-3.8%) |
+   | graphs of 8 | 56.3k | 176.5k | 42.6k | 82.5k |
+   | graphs of 32 | 56.8k (+0.2%) | 177.5k (0.0%) | 42.8k (+1.0%) | 82.9k (+0.3%) |
+
+   So the native-Linux cost was per graph launch, not between nodes: 32 to a graph removes it,
+   and lands level with stream launches, not faster. Native Linux stays on stream launches. On
+   Windows each graph launch still goes through the display driver, so 32 to a graph may add to
+   0.1.38's gain there. Checked with graphs of 32: 2393*2^1000000-1 and 2393*2^1927265-1 RES64 as
+   base, no Gerbicz errors; kite-prst with 64 proof points at 1M, RES64 and raw certificate RES64
+   (06D652B310EF6FF6) as base; CUDA ctest.
+   **Needs:** 4060 Laptop (3C), Windows and WSL2, `KITE_CUDA_GRAPH_N` 1 against 32.
 7. [x] **Skip the zero slices on the first forward pass.** Digits above about P/2 are zero, so for
    radix 3 slice 2, and for radix 5 slices 3 and 4, are zero going into `tp_dft_odd`.
    **Needs:** 5070.
