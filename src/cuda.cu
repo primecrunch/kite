@@ -907,6 +907,14 @@ typedef struct {
     // sleeps on the one from PACE operations before, keeping PACE to 2*PACE queued.
     cudaEvent_t pace_ev[2];
     uint32_t pace_n, pace_i;
+    // KITE_CUDA_GRAPH=1: each squaring is one CUDA Graph launch (cuda_square). One graph for each
+    // (input, output) pair of digit buffers, since a squaring swaps x->g and r.
+    int graph;
+    struct {
+        const void *in, *out;
+        cudaGraphExec_t g;
+    } sqg[8];
+    uint32_t nsqg;
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
     int tp;
     int tfuse;  // the radix (3 or 5) fused into the top group's kernel (k_tp), or 0
@@ -952,6 +960,15 @@ static uint32_t env_u32(const char *name, uint32_t def) {
 
 static void launch_up(const cuda_state *st, uint64_t *x, int mode, int flags, int prepare = 0);
 
+// Setup's copies go on the context's own stream, never the legacy one, and setup waits on that
+// stream alone: a device-wide wait would hold the new test until every other test's queued work
+// had run, and would fail another thread's graph capture (cuda-todo 7.4). Returns once the copy
+// is done, so the host buffer can be freed and a context sharing the tables sees them whole.
+static void h2d(cudaStream_t s, void *d, const void *h, size_t bytes) {
+    CK(cudaMemcpyAsync(d, h, bytes, cudaMemcpyHostToDevice, s));
+    CK(cudaStreamSynchronize(s));
+}
+
 // ---- k_ntt tables -------------------------------------------------------------------------------
 
 static uint32_t bitrev(uint32_t v, int bits) {
@@ -966,7 +983,7 @@ static uint32_t ntt_freq(uint32_t rho, uint32_t L) {
     return bitrev(rho / M, 4) + 16 * ntt_freq(rho % M, M);
 }
 // k_ntt's level twiddles for a 2^G point column with root w (w^(2^G/16) = 2^12)
-static void ntt_level_tables(uint64_t w, uint32_t G, uint64_t **tf, uint64_t **ti) {
+static void ntt_level_tables(cudaStream_t s, uint64_t w, uint32_t G, uint64_t **tf, uint64_t **ti) {
     uint32_t N = 1u << G, NL = G % 4 ? G / 4 : G / 4 - 1;
     size_t tot = 0;
     for (uint32_t j = 0; j < NL; j++) tot += N >> (4 * j);
@@ -985,8 +1002,8 @@ static void ntt_level_tables(uint64_t w, uint32_t G, uint64_t **tf, uint64_t **t
     }
     CK(cudaMalloc(tf, tot * 8));
     CK(cudaMalloc(ti, tot * 8));
-    CK(cudaMemcpy(*tf, hf, tot * 8, cudaMemcpyHostToDevice));
-    CK(cudaMemcpy(*ti, hi, tot * 8, cudaMemcpyHostToDevice));
+    h2d(s, *tf, hf, tot * 8);
+    h2d(s, *ti, hi, tot * 8);
     free(hf);
     free(hi);
 }
@@ -1015,7 +1032,8 @@ static uint32_t tp_root(uint32_t p) {
     }
 }
 // k_tp level twiddles for a 2^G point column, roots wN[q] per prime, tl entries per prime
-static void tp_level_tables(const uint32_t *wN, uint32_t G, uint2 **tf, uint2 **ti, uint32_t *tl) {
+static void tp_level_tables(cudaStream_t s, const uint32_t *wN, uint32_t G, uint2 **tf, uint2 **ti,
+                            uint32_t *tl) {
     const uint32_t ps[2] = {TP_P0, TP_P1};
     uint32_t N = 1u << G, NL = G % 4 ? G / 4 : G / 4 - 1;
     size_t tot = 0;
@@ -1039,15 +1057,15 @@ static void tp_level_tables(const uint32_t *wN, uint32_t G, uint2 **tf, uint2 **
     }
     CK(cudaMalloc(tf, 2 * tot * sizeof(uint2)));
     CK(cudaMalloc(ti, 2 * tot * sizeof(uint2)));
-    CK(cudaMemcpy(*tf, hf, 2 * tot * sizeof(uint2), cudaMemcpyHostToDevice));
-    CK(cudaMemcpy(*ti, hi, 2 * tot * sizeof(uint2), cudaMemcpyHostToDevice));
+    h2d(s, *tf, hf, 2 * tot * sizeof(uint2));
+    h2d(s, *ti, hi, 2 * tot * sizeof(uint2));
     free(hf);
     free(hi);
 }
 
 // tp_pow2 tables for base[q]^e times scale[q]. full: the table in the data's layout, entry
 // idx = power exponent(idx) for idx < nfull; else the two by exponent, e < ne.
-static void tp_pow2_tables(const uint32_t *base, const uint32_t *scale, uint32_t ne, int full,
+static void tp_pow2_tables(cudaStream_t s, const uint32_t *base, const uint32_t *scale, uint32_t ne, int full,
                            uint32_t nfull, uint32_t (*exponent)(uint32_t, const void *),
                            const void *arg, tp_pow2 *T) {
     const uint32_t ps[2] = {TP_P0, TP_P1};
@@ -1063,7 +1081,7 @@ static void tp_pow2_tables(const uint32_t *base, const uint32_t *scale, uint32_t
         }
         free(pw);
         CK(cudaMalloc(&d, (size_t)2 * nfull * sizeof(uint2)));
-        CK(cudaMemcpy(d, h, (size_t)2 * nfull * sizeof(uint2), cudaMemcpyHostToDevice));
+        h2d(s, d, h, (size_t)2 * nfull * sizeof(uint2));
         free(h);
         T->full = d;
         T->nfull = nfull;
@@ -1080,8 +1098,8 @@ static void tp_pow2_tables(const uint32_t *base, const uint32_t *scale, uint32_t
     uint2 *dlo, *dhi;
     CK(cudaMalloc(&dlo, (size_t)2 * nlo * sizeof(uint2)));
     CK(cudaMalloc(&dhi, (size_t)2 * nhi * sizeof(uint2)));
-    CK(cudaMemcpy(dlo, lo, (size_t)2 * nlo * sizeof(uint2), cudaMemcpyHostToDevice));
-    CK(cudaMemcpy(dhi, hi, (size_t)2 * nhi * sizeof(uint2), cudaMemcpyHostToDevice));
+    h2d(s, dlo, lo, (size_t)2 * nlo * sizeof(uint2));
+    h2d(s, dhi, hi, (size_t)2 * nhi * sizeof(uint2));
     free(lo);
     free(hi);
     T->lo = dlo;
@@ -1118,6 +1136,8 @@ struct tp_tw_shared {
 };
 static pthread_mutex_t tp_tw_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct tp_tw_shared *tp_tw_list;
+static pthread_mutex_t tp_const_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t tp_const_devs;  // a bit for each GPU whose c_tp_* are uploaded
 
 static void tp_tw_free(tp_pow2 *t) {
     for (int i = 0; i < 4; i++) {
@@ -1195,17 +1215,26 @@ static void tp_setup(cuda_state *st) {
             }
         }
     }
-    CK(cudaMemcpyToSymbol(c_tp_p, hp, sizeof hp));
-    CK(cudaMemcpyToSymbol(c_tp_pn, hpn, sizeof hpn));
-    CK(cudaMemcpyToSymbol(c_tp_w, hw, sizeof hw));
-    CK(cudaMemcpyToSymbol(c_tp_ws, hws, sizeof hws));
-    tp_level_tables(wlow, st->G0, &st->tlt, &st->tlti, &st->tl_lo);
-    tp_level_tables(wtop, Gu, &st->tut, &st->tuti, &st->tl_up);
+    // c_tp_* depend only on the two primes, so they are uploaded once per GPU, not by every test
+    // while other tests' kernels read them
+    int dev = 0;
+    cudaGetDevice(&dev);  // this context's GPU, which on a mixed machine need not be device 0
+    pthread_mutex_lock(&tp_const_lock);
+    if (dev >= 64 || !(tp_const_devs >> dev & 1)) {
+        CK(cudaMemcpyToSymbolAsync(c_tp_p, hp, sizeof hp, 0, cudaMemcpyHostToDevice, st->s));
+        CK(cudaMemcpyToSymbolAsync(c_tp_pn, hpn, sizeof hpn, 0, cudaMemcpyHostToDevice, st->s));
+        CK(cudaMemcpyToSymbolAsync(c_tp_w, hw, sizeof hw, 0, cudaMemcpyHostToDevice, st->s));
+        CK(cudaMemcpyToSymbolAsync(c_tp_ws, hws, sizeof hws, 0, cudaMemcpyHostToDevice, st->s));
+        CK(cudaStreamSynchronize(st->s));
+        if (dev < 64) tp_const_devs |= 1ull << dev;
+    }
+    pthread_mutex_unlock(&tp_const_lock);
+    tp_level_tables(st->s, wlow, st->G0, &st->tlt, &st->tlti, &st->tl_lo);
+    tp_level_tables(st->s, wtop, Gu, &st->tut, &st->tuti, &st->tl_up);
     uint32_t *hf = (uint32_t *)malloc((size_t)Q * 4);
     for (uint32_t rho = 0; rho < Q; rho++) hf[rho] = ntt_freq(rho, Q);
     // full tables while all four fit in 60% of L2 (KITE_CUDA_TWFULL=0/1 forces)
-    int l2 = 0, dev = 0, share = (int)env_u32("KITE_CUDA_SHARETW", 1);
-    cudaGetDevice(&dev);  // this context's GPU, which on a mixed machine need not be device 0
+    int l2 = 0, share = (int)env_u32("KITE_CUDA_SHARETW", 1);
     cudaDeviceGetAttribute(&l2, cudaDevAttrL2CacheSize, dev);
     size_t bytes = (size_t)2 * 8 * (2 * (size_t)Pm + (r > 1 ? 2 * (size_t)P : 0));
     int full = (int)env_u32("KITE_CUDA_TWFULL", bytes <= 0.6 * l2);
@@ -1220,11 +1249,11 @@ static void tp_setup(cuda_state *st) {
     }
     if (!e) {
         tp_pow2 t[4] = {};
-        tp_pow2_tables(bw[0], bs[0], Pm, full, Pm, tp_col_exp, &lay, &t[0]);
-        tp_pow2_tables(bw[1], bs[1], Pm, full, Pm, tp_col_exp, &lay, &t[1]);
+        tp_pow2_tables(st->s, bw[0], bs[0], Pm, full, Pm, tp_col_exp, &lay, &t[0]);
+        tp_pow2_tables(st->s, bw[1], bs[1], Pm, full, Pm, tp_col_exp, &lay, &t[1]);
         if (r > 1) {
-            tp_pow2_tables(bw[2], bs[0], P, full, P, tp_radix_exp, &lay, &t[2]);
-            tp_pow2_tables(bw[3], bs[0], P, full, P, tp_radix_exp, &lay, &t[3]);
+            tp_pow2_tables(st->s, bw[2], bs[0], P, full, P, tp_radix_exp, &lay, &t[2]);
+            tp_pow2_tables(st->s, bw[3], bs[0], P, full, P, tp_radix_exp, &lay, &t[3]);
         }
         if (share) {
             e = (struct tp_tw_shared *)calloc(1, sizeof *e);
@@ -1243,7 +1272,7 @@ static void tp_setup(cuda_state *st) {
         pthread_mutex_unlock(&tp_tw_lock);
     }
     CK(cudaMalloc(&st->tfreq, (size_t)Q * 4));
-    CK(cudaMemcpy(st->tfreq, hf, (size_t)Q * 4, cudaMemcpyHostToDevice));
+    h2d(st->s, st->tfreq, hf, (size_t)Q * 4);
     free(hf);
     uint2 ci = m_shoup(m_inv(TP_P0 % TP_P1, TP_P1), TP_P1);
     st->crt_inv = ci.x;
@@ -1288,7 +1317,7 @@ static int gold_setup(cuda_state *st) {
         uint64_t g = h_pow(7, (P_MOD - 1) / N), w = 0;
         for (uint64_t e = 1; e < 16 && !w; e += 2)
             if (h_pow(g, e * (N / 16)) == (1ull << 12)) w = h_pow(g, e);
-        ntt_level_tables(w, st->G0, &st->ltf, &st->lti);
+        ntt_level_tables(st->s, w, st->G0, &st->ltf, &st->lti);
     }
     uint32_t Gu = st->logm - st->G0;
     st->up16 = st->low16 && st->ngr == 1 && Gu >= 4 && Gu <= 9 && env_u32("KITE_CUDA_UP16", 1);
@@ -1325,8 +1354,8 @@ static int gold_setup(cuda_state *st) {
         }
     CK(cudaMalloc(&st->stw, Pm * 8));
     CK(cudaMalloc(&st->sitw, Pm * 8));
-    CK(cudaMemcpy(st->stw, hs, Pm * 8, cudaMemcpyHostToDevice));
-    CK(cudaMemcpy(st->sitw, his, Pm * 8, cudaMemcpyHostToDevice));
+    h2d(st->s, st->stw, hs, Pm * 8);
+    h2d(st->s, st->sitw, his, Pm * 8);
     free(pw);
     free(pwi);
     free(hs);
@@ -1334,7 +1363,7 @@ static int gold_setup(cuda_state *st) {
     if (st->up16) {
         // top group: column DFTs with root w^S, then cw[col + S*rho] = w^(col*freq(rho))
         uint32_t Sc = 1u << st->G0, Q = 1u << Gu;
-        ntt_level_tables(h_pow(w, Sc), Gu, &st->utf, &st->uti);
+        ntt_level_tables(st->s, h_pow(w, Sc), Gu, &st->utf, &st->uti);
         uint64_t *hc = (uint64_t *)malloc(Pm * 8), *hci = (uint64_t *)malloc(Pm * 8);
         for (uint32_t rho = 0; rho < Q; rho++) {
             uint32_t f = ntt_freq(rho, Q);
@@ -1348,8 +1377,8 @@ static int gold_setup(cuda_state *st) {
         }
         CK(cudaMalloc(&st->ucw, Pm * 8));
         CK(cudaMalloc(&st->ucwi, Pm * 8));
-        CK(cudaMemcpy(st->ucw, hc, Pm * 8, cudaMemcpyHostToDevice));
-        CK(cudaMemcpy(st->ucwi, hci, Pm * 8, cudaMemcpyHostToDevice));
+        h2d(st->s, st->ucw, hc, Pm * 8);
+        h2d(st->s, st->ucwi, hci, Pm * 8);
         free(hc);
         free(hci);
     }
@@ -1381,8 +1410,8 @@ static int gold_setup(cuda_state *st) {
         }
         CK(cudaMalloc(&st->rtw, P * 8));
         CK(cudaMalloc(&st->rtwi, P * 8));
-        CK(cudaMemcpy(st->rtw, ht, P * 8, cudaMemcpyHostToDevice));
-        CK(cudaMemcpy(st->rtwi, hti, P * 8, cudaMemcpyHostToDevice));
+        h2d(st->s, st->rtw, ht, P * 8);
+        h2d(st->s, st->rtwi, hti, P * 8);
         free(ht);
         free(hti);
     }
@@ -1511,6 +1540,10 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     if (st->prof)
         for (int i = 0; i < 7; i++) cudaEventCreate(&st->ev[i]);
 
+    CK(cudaStreamCreateWithFlags(&st->s, cudaStreamNonBlocking));  // first: setup's copies use it
+    for (int i = 0; i < 2; i++)
+        CK(cudaEventCreateWithFlags(&st->pace_ev[i], cudaEventBlockingSync | cudaEventDisableTiming));
+    st->graph = (int)env_u32("KITE_CUDA_GRAPH", 0);
     if (st->tp) {
         // low group 2^G0, top group the rest: 2048, or 4096 from 2^20 points per part (RTX 5070:
         // 10% faster there, within 5% either way below)
@@ -1528,20 +1561,17 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     CK(cudaMalloc(&st->cout, (size_t)st->nch * 8));
     CK(cudaMalloc(&st->cout2, (size_t)st->nch * 8));
     CK(cudaMalloc(&st->done, sizeof(unsigned)));
-    CK(cudaMemset(st->done, 0, sizeof(unsigned)));
+    CK(cudaMemsetAsync(st->done, 0, sizeof(unsigned), st->s));
     CK(cudaMalloc(&st->rctr, 2 * sizeof(unsigned long long)));
-    CK(cudaMemset(st->rctr, 0, 2 * sizeof(unsigned long long)));
+    CK(cudaMemsetAsync(st->rctr, 0, 2 * sizeof(unsigned long long), st->s));
     CK(cudaMalloc(&st->flags, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned)));
-    CK(cudaMemset(st->flags, 0, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned)));
+    CK(cudaMemsetAsync(st->flags, 0, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned), st->s));
     CK(cudaMalloc(&st->bcar, (size_t)(st->nchw / CARRY_T) * 8));
-    CK(cudaStreamCreateWithFlags(&st->s, cudaStreamNonBlocking));
-    for (int i = 0; i < 2; i++)
-        CK(cudaEventCreateWithFlags(&st->pace_ev[i], cudaEventBlockingSync | cudaEventDisableTiming));
     CK(cudaMalloc(&st->err, sizeof(int)));
-    CK(cudaMemset(st->r, 0, P * 8));
-    CK(cudaMemset(st->err, 0, sizeof(int)));
+    CK(cudaMemsetAsync(st->r, 0, P * 8, st->s));
+    CK(cudaMemsetAsync(st->err, 0, sizeof(int), st->s));
     CK(cudaMallocHost(&st->hbuf, P * 8));
-    CK(cudaDeviceSynchronize());  // the setup above ran on the legacy stream
+    CK(cudaStreamSynchronize(st->s));
     return 0;
 }
 
@@ -1733,6 +1763,7 @@ static void release(cuda_state *st) {
     cudaFree(st->flags);
     cudaFree(st->bcar);
     cudaFree(st->err);
+    for (uint32_t i = 0; i < st->nsqg; i++) cudaGraphExecDestroy(st->sqg[i].g);
     if (st->hbuf) cudaFreeHost(st->hbuf);
     for (int i = 0; i < 2; i++)
         if (st->pace_ev[i]) cudaEventDestroy(st->pace_ev[i]);
@@ -1898,7 +1929,6 @@ static void reduce_product(kite_ctx *ctx, kite_num *x) {
     }
     x->g = st->r;  // swap the result in; the old buffer becomes scratch
     st->r = z;
-    pace(st);
 }
 
 // ---- two-prime transform -------------------------------------------------------------------------
@@ -1996,7 +2026,8 @@ static void tp_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
     reduce_product(ctx, x);
 }
 
-static void cuda_square(kite_ctx *ctx, kite_num *x) {
+// One squaring's kernels on st->s, swapping x->g and st->r.
+static void square_launch(kite_ctx *ctx, kite_num *x) {
     cuda_state *st = ST(ctx);
     if (st->tp) return tp_square(ctx, x);
     uint64_t *z = (uint64_t *)x->g;
@@ -2028,19 +2059,61 @@ static void cuda_square(kite_ctx *ctx, kite_num *x) {
     }
 }
 
+// A squaring as one graph launch instead of its 4 to 7 kernel launches (KITE_CUDA_GRAPH=1). Each
+// launch costs the host about 1.2 us on native Linux (RTX 5070, cuda-todo 1.2) but 4 to 6 us under
+// WSL2, where launches go through the Windows display driver: 3C-714's RTX 4060 Laptop ran 2.5x
+// the tests an hour with graphs at n = 1M. Every kernel argument is fixed for the context except
+// the two digit buffers, so a graph is captured for each (x->g, r) pair the first time it comes up,
+// and replayed after. The capture is thread-local, so another thread's setup or cudaFree does not
+// invalidate it.
+static void square_graph(kite_ctx *ctx, kite_num *x) {
+    cuda_state *st = ST(ctx);
+    const void *in = x->g, *out = st->r;
+    for (uint32_t i = 0; i < st->nsqg; i++)
+        if (st->sqg[i].in == in && st->sqg[i].out == out) {
+            CK(cudaGraphLaunch(st->sqg[i].g, st->s));
+            x->g = st->r;
+            st->r = (uint64_t *)in;
+            return;
+        }
+    if (st->nsqg == sizeof st->sqg / sizeof st->sqg[0]) return square_launch(ctx, x);
+    cudaGraph_t g;
+    cudaGraphExec_t e;
+    CK(cudaStreamBeginCapture(st->s, cudaStreamCaptureModeThreadLocal));
+    square_launch(ctx, x);  // recorded, not run; swaps x->g and r as the graph will
+    CK(cudaStreamEndCapture(st->s, &g));
+    CK(cudaGraphInstantiate(&e, g, 0));
+    CK(cudaGraphDestroy(g));
+    st->sqg[st->nsqg].in = in;
+    st->sqg[st->nsqg].out = out;
+    st->sqg[st->nsqg++].g = e;
+    CK(cudaGraphLaunch(e, st->s));
+}
+
+static void cuda_square(kite_ctx *ctx, kite_num *x) {
+    cuda_state *st = ST(ctx);
+    if (st->graph && !st->prof) square_graph(ctx, x);
+    else square_launch(ctx, x);
+    pace(st);
+}
+
 static void cuda_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
     cuda_state *st = ST(ctx);
     if (x == y) {
         cuda_square(ctx, x);
         return;
     }
-    if (st->tp) return tp_mul(ctx, x, y);
+    if (st->tp) {
+        tp_mul(ctx, x, y);
+        return pace(st);
+    }
     CK(cudaMemcpyAsync(st->t2, y->g, (size_t)st->P * 8, cudaMemcpyDeviceToDevice, st->s));
     forward(st, st->t2);
     forward(st, (uint64_t *)x->g);
     k_pmul<<<(st->P + 255) / 256, 256, 0, st->s>>>((uint64_t *)x->g, st->t2, st->P, st->ppinv);
     inverse(st, (uint64_t *)x->g);
     reduce_product(ctx, x);
+    pace(st);
 }
 
 // digit-wise ops end with a carry and fold 2 (no product, so no fold 1)
