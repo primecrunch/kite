@@ -329,13 +329,28 @@ correctness on the 5070 in orca.
    a host at n = 1.93M with `-proof save 512`, release toolchain, ABBA: 104.05 s against 104.3 s
    for 0.1.27, residues identical. A 1.5 MB copy every 32 squarings is under 1%, not the review's
    few percent. Released with 7.1 in 0.1.28.
-4. [ ] **Context setup stalls every other test.** `kite_ctx_new` uploads `c_tp_*` with
+4. [x] **Context setup stalls every other test.** `kite_ctx_new` uploads `c_tp_*` with
    `cudaMemcpyToSymbol`, does its copies and memsets on the legacy stream, and ends with
    `cudaDeviceSynchronize()`, so each new test in a host briefly stops the others (and would break
    graph capture in another thread). kite-prst also makes three contexts per test (probe, test,
    proof compression). Fix: constants once (`pthread_once`), create `st->s` first, async copies on
    it, `cudaStreamSynchronize(st->s)`. Small gain, once a test.
    **Needs:** 5070 (correctness with tests at once; the stall shows in an `nsys` timeline, see 1.3).
+   Done on branch `cuda-graphs` (2026-12-17). The test streams are `cudaStreamNonBlocking`, so the
+   legacy-stream copies never held them; what `cudaDeviceSynchronize()` did was hold the new test's
+   thread until every other test's queued work had run, and fail graph capture in another thread.
+   Now the stream and pace events come first in `setup`, every table upload goes through `h2d`
+   (async on `st->s`, then a wait on that stream alone, so a shared table is whole before its lock
+   is released), the memsets are async on `st->s`, and setup ends with
+   `cudaStreamSynchronize(st->s)`. `c_tp_*` depend only on the two primes and are uploaded once
+   per GPU (a bit per device under a mutex, not `pthread_once`, which would cover one GPU). Not
+   changed: kite-prst's three contexts per test (probe, test, compression) cost setup time once
+   per test of hours and would need `kite_prp` to take a context; `cudaFree` in `release` still
+   synchronises the device when a test ends, which graph capture tolerates (thread-local mode).
+   Throughput unchanged, as expected for once-a-test work: orca builds, `KITE_CUDA_GRAPH=0`, ABBA,
+   1M 7 at once 175.8k/176.0k base against 175.8k/175.9k, 1.93M 4 at once 82.4k/82.4k against
+   82.4k/82.2k. Release toolchain against the 0.1.36 release, `-gpu-tests`, fresh caches, ABBA:
+   same count chosen (7 at 1M, 4 at 1.93M) and every rate within 0.6%.
 5. [x] **Stateless `k_reduce`.** Same goal as 2.3 by a different route. Today 1 warp of 8 works the
    `i128` carry loop, `sv` takes 16.9 KB of shared memory, blocks chain through a spin on
    `flags[blk-1] == gen`, and `fold2_warp` divides an `i128` by k. Their prototype: 4 warps,
@@ -375,14 +390,42 @@ correctness on the 5070 in orca.
    identical to base at 1M, 1.7M, 1.93M, 3.4M, 3.5M, 4.67M, Goldilocks at 1M, 3.5M with
    G0 = 8, 10 and 12, and 1.93M with `KITE_CUDA_FUSE=0`.
    **Needs:** 4060 Laptop (3C) for the gain there, against their prototype's.
-6. [ ] **CUDA Graphs.** 4060 under WSL2, one test at n = 1M: 59.4 to 24.2 µs a squaring, 4 at once
+6. [~] **CUDA Graphs.** 4060 under WSL2, one test at n = 1M: 59.4 to 24.2 µs a squaring, 4 at once
    2.5× the tests an hour. That is WSL2 launch cost (their baseline is slower at 1M than at 1.93M);
    on native Linux the 5070 saves under 1 µs a squaring (1.2). Needs 5 first, and 3 for graphs of
    several squarings. Ship behind an env flag and have 3C measure.
    **Needs:** 4060 Laptop under WSL2 (3C), or any Windows GPU user; answers 5.3 at the same time.
-7. [ ] **Skip the zero slices on the first forward pass.** Digits above about P/2 are zero, so for
+   Built on branch `cuda-graphs` (2026-12-17), off by default, `KITE_CUDA_GRAPH=1` turns it on.
+   `cuda_square` captures a squaring's kernels (`square_launch`) on `st->s` in
+   `cudaStreamCaptureModeThreadLocal` the first time each (x->g, r) pair comes up, and replays it
+   with one `cudaGraphLaunch` after; up to 8 pairs a context, else it launches directly. `pace`
+   moved out of `reduce_product` to `cuda_square`/`cuda_mul` so it stays outside the capture.
+   One squaring a graph, not several: on the 5070 a graph is slower, so longer graphs wait for a
+   card where one helps. nsys at 1M: 510 `cudaGraphLaunch` for 500 squarings, 2 graphs captured,
+   4.4 ms each to instantiate. Checked with graphs on: CUDA ctest 7/7, 1203*2^90001-1 RES64
+   4BE9F1953E350085 as without, 4 at once with no capture error.
+   **Slower on the 5070, native Linux.** Orca builds, ABBA, squarings a second, base against
+   `KITE_CUDA_GRAPH=1`:
+
+   | n | one test | best at once |
+   | --- | --- | --- |
+   | 1,000,000 | 55.6k to 49.5k (-11%) | 176.7k to 167.5k (7, -5.2%) |
+   | 1,927,265 | 42.3k to 40.7k (-3.8%) | 82.4k to 79.2k (4, -3.8%) |
+   | 3,500,000 | 28.9k to 27.3k (-5.7%) | 40.9k to 40.6k (3, -0.7%) |
+   | 4,666,096 | 24.7k to 24.3k (-1.8%) | 33.5k to 32.8k (2, -2.3%) |
+
+   Runs of a side agree within 0.3%. About 2 µs a squaring added at one test, so a graph's kernel
+   nodes start later after one another than stream launches do here; why is open (an `nsys` GPU
+   timeline of the gaps between kernels, base against graph, shows where). Default stays off
+   until a Windows or WSL2 card measures it; if it wins there, turn it on for Windows builds only.
+   **Needs:** 4060 Laptop (3C), WSL2 and the native Windows build, `KITE_CUDA_GRAPH=1` against 0.
+7. [x] **Skip the zero slices on the first forward pass.** Digits above about P/2 are zero, so for
    radix 3 slice 2, and for radix 5 slices 3 and 4, are zero going into `tp_dft_odd`.
    **Needs:** 5070.
+   Nothing to do (checked 2026-12-17). The loads are already skipped: `k_tp` and `k_tp_radix_fwd`
+   read a digit only where g < lim (lim = Lw, a little over P/2), and those slices start at
+   2·m2 = 2P/3 and 3·m2 = 3P/5, so no thread there loads. What is left is a few modular adds in
+   `tp_dft_odd` on known zeros, in a pass limited by memory; not worth a third kernel variant.
 8. [x] **Digits as 32 bits.** `x->g` and `st->r` are `uint64_t`; with b ≤ 28 an `int32_t` holds a
    balanced digit, halving the digit buffers' traffic in every pass that touches them.
    **Needs:** 5070.
