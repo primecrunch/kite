@@ -1552,8 +1552,10 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     if (st->graph_n < 1) st->graph_n = 1;
     if (st->tp) {
         // low group 2^G0, top group the rest: 2048, or 4096 from 2^20 points per part (RTX 5070:
-        // 10% faster there, within 5% either way below)
-        uint32_t G0 = env_u32("KITE_CUDA_G0", st->logm >= 20 ? 12 : 11);
+        // 10% faster there, within 5% either way below), and at 3 or 5 times 2^18 (5070, best
+        // tests at once: +7% at n = 8M, +5% at 12M). At 2^19 4096 is 5 to 9% slower.
+        int g12 = st->logm >= 20 || (st->logm == 18 && st->radix > 1);
+        uint32_t G0 = env_u32("KITE_CUDA_G0", g12 ? 12 : 11);
         if (G0 > st->logm - 4) G0 = st->logm - 4;
         if (st->logm - G0 > 9) G0 = st->logm - 9;
         st->G0 = G0;

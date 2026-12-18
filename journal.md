@@ -2763,3 +2763,11 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Why the larger FFT gains nothing: at 3*2^16 each squaring takes about twice as long, so the display-driver trip per launch is a smaller share and the card is already kept busy.
 - 0.1.41 sets KITE_CUDA_GRAPH_N's default to 32 wherever graphs are on by default (Windows builds, Linux with /dev/dxg); 1 elsewhere. Native Linux is unchanged. KITE_CUDA_GRAPH_N still overrides.
 - Blog angle: batching graph launches helps in proportion to how much of each step the launch is. Same card, same driver: +22% at the 1M FFT, nothing at twice the length.
+
+## 2026-12-18 20:15 UTC: G0 = 12 at 3 and 5 times 2^18 (branch cuda-g0-radix)
+
+- From 3C-714's 2026-12-16 audit of 0.1.35 (email): take the low group to 4096 points (G0 = 12) from logm 19, or at logm 18 with a radix, which they measured +24% at n = 8M on an RTX 5090 because it allows C = 32 radix-3 fusion. Checked with `KITE_CUDA_G0` on the 5070 before writing anything (0.1.41, `kite throughput`, 10 s, ABBA): +7.2% at the best count at 8,000,001 (3·2^18), +4.7% at 12,000,000 (5·2^18), but −5.5 to −9.5% at 2^19 (4,666,096 and 5,500,000) and −2.6 to −3.5% at the 3·2^17 control. Table in cuda-todo 9.2.
+- So only the radix half went in: G0 = 12 when logm >= 20 or (logm == 18 and radix > 1). At 2^19 the old rule was right on this card.
+- Checked: CUDA ctest 7/7; full PRPs on orca, new rule against `KITE_CUDA_G0=11`: 2393·2^7000000−1 RES64 FC13AE955FF45CB9 and 2393·2^10600000−1 RES64 E97551100BF0EE9D from both, no Gerbicz errors.
+- Only tests above about n = 6.6M change shape, so nothing primecrunch runs today gets faster.
+- Blog angle: a tuning rule measured on one card, carried to another, can be right in one half and wrong in the other. Measuring each case of the proposal on our card before writing code took 12 minutes and turned a +24% claim into +5 to 7% at two shapes and a 5 to 9% loss avoided at a third.

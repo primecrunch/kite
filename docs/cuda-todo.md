@@ -633,13 +633,28 @@ have half a bit a digit more room.
    **Needs:** 5070.
 2. [ ] **Pick the transform shape by timing it on the card.** PRPS times its candidate
    `(tile_log, outer radix)` per GPU and caches the winner for 24 h (`.gprps_tuning_cache`).
-   kite fixes the shape by rule: G0 = 11, or 12 from logm 20 (`setup` in cuda.cu), and the smallest
+   kite fixes the shape by rule: G0 = 11, or 12 from logm 20 and at 3 or 5 times 2^18 (`setup` in cuda.cu), and the smallest
    length's radix. kite already times tests at once and two primes against Goldilocks per size
    (4.1, 4.3); adding G0 (10 to 12) and C (16 or 32) to that measurement would let a 5090 choose
    C = 16 (7.10) without a rule for it. Only worth it if a forced shape beats the rule somewhere:
    check with `KITE_CUDA_G0` on the 5070 first, then on a big card.
    **Needs:** 5070 to find out whether the rule is ever wrong there; 4090 or 5090 (5.4) for the
    gain.
+   Checked on the 5070 2026-12-18 (0.1.41, `kite throughput`, 10 s, ABBA), after 3C-714's
+   2026-12-16 audit proposed G0 = 12 from logm 19, or at logm 18 with a radix (+24% at 8M on
+   their 5090). G0 = 12 against 11, squarings a second at 1 test / the best count:
+
+   | n | shape | 1 test | best |
+   | --- | --- | --- | --- |
+   | 3,500,000 | 3·2^17 | −3.5% | −2.6% |
+   | 4,666,096 | 2^19 | −9.5% | −5.5% |
+   | 5,500,000 | 2^19 | −9.3% | −5.6% |
+   | 8,000,001 | 3·2^18 | +2.6% | +7.2% (2 at once) |
+   | 12,000,000 | 5·2^18 | −1.3% | +4.7% (2 at once) |
+
+   So the rule was wrong at 3·2^18 and 5·2^18, and 12 is now used there (branch `cuda-g0-radix`);
+   at 2^19 the rule was right and 3C's change would cost 5 to 9% on this card. Shape still by
+   rule, not timed: the only win is at n above 6.6M.
 
 ## Outside kite (primecrunch)
 
