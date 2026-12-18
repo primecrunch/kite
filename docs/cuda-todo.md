@@ -462,7 +462,18 @@ correctness on the 5070 in orca.
    0.1.39 left the host's tests-at-once measurement (`conc_run`, which `-gpu-tests` and the
    count choice use) squaring one `kite_square` at a time, so `KITE_CUDA_GRAPH_N` did not reach
    it; 0.1.40 has it call `kite_square_n` as the PRP loop does. At N = 1 that is the same loop.
-   **Needs:** 4060 Laptop (3C), Windows and WSL2, `KITE_CUDA_GRAPH_N` 1 against 32.
+   4060 Laptop (3C-714, 2026-12-18), 0.1.40, order 1 32 32 1, squarings a second at the count
+   picked, pairs averaged:
+
+   | | 1M batch 1 | 1M batch 32 | 1.93M batch 1 | 1.93M batch 32 |
+   | --- | --- | --- | --- | --- |
+   | native Windows | 59.8k | 72.8k (+22%) | 30.6k | 30.1k |
+   | WSL2 | 63.8k | 68.3k | 31.7k | 31.6k |
+
+   At 1.93M and on WSL2 the gap is inside the spread between the two batch-1 runs (WSL2 at 1M:
+   68.5k and 59.2k); at 1M on Windows both batch-32 runs beat both batch-1 runs at 2 to 5 at once.
+   At 3*2^16 a squaring takes twice as long, so the launch is a smaller share. 0.1.41 makes 32 the
+   default wherever graphs are on by default (Windows, `/dev/dxg`); native Linux stays at 1.
 7. [x] **Skip the zero slices on the first forward pass.** Digits above about P/2 are zero, so for
    radix 3 slice 2, and for radix 5 slices 3 and 4, are zero going into `tp_dft_odd`.
    **Needs:** 5070.

@@ -2757,3 +2757,9 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Blog angle: a cost that shows per operation can be per launch or per step inside the launch, and batching tells them apart. Here 32 squarings to a graph made the whole 2 us disappear, so it was all launch.
 - 0.1.40: the host's tests-at-once measurement (`-gpu-tests`, and the count the client runs at) still squared one at a time, so it ignored the batch size; it now calls kite_square_n like the PRP loop. Checked ABBA on the 5070 with `-gpu-tests`: graphs off 180.3k/179.8k against graphs of 32 181.2k/181.0k at n = 1M, 7 at once; 83.8k/83.5k against 83.7k/83.7k at 1.93M, 4 at once. Level, as with `kite throughput`.
 
+## 2026-12-18 UTC: 32 squarings a graph by default on Windows and WSL2 (0.1.41)
+
+- 3C-714 measured 0.1.40 on the RTX 4060 Laptop, batch 1 against 32, ABBA. Native Windows at n = 1M: 59.8k to 72.8k squarings a second at the count picked (+22%), and both batch-32 runs beat both batch-1 runs at 2 to 5 tests at once. At 1.93M, and on WSL2 at both sizes, the difference is smaller than the spread between the two batch-1 runs.
+- Why the larger FFT gains nothing: at 3*2^16 each squaring takes about twice as long, so the display-driver trip per launch is a smaller share and the card is already kept busy.
+- 0.1.41 sets KITE_CUDA_GRAPH_N's default to 32 wherever graphs are on by default (Windows builds, Linux with /dev/dxg); 1 elsewhere. Native Linux is unchanged. KITE_CUDA_GRAPH_N still overrides.
+- Blog angle: batching graph launches helps in proportion to how much of each step the launch is. Same card, same driver: +22% at the 1M FFT, nothing at twice the length.

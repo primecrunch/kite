@@ -917,7 +917,7 @@ typedef struct {
         cudaGraphExec_t g;
     } sqg[8];
     uint32_t nsqg;
-    uint32_t graph_n;  // squarings a graph in kite_square_n (KITE_CUDA_GRAPH_N, default 1)
+    uint32_t graph_n;  // squarings a graph in kite_square_n (KITE_CUDA_GRAPH_N, see graph_default)
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
     int tp;
     int tfuse;  // the radix (3 or 5) fused into the top group's kernel (k_tp), or 0
@@ -1548,7 +1548,7 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     for (int i = 0; i < 2; i++)
         CK(cudaEventCreateWithFlags(&st->pace_ev[i], cudaEventBlockingSync | cudaEventDisableTiming));
     st->graph = (int)env_u32("KITE_CUDA_GRAPH", graph_default());
-    st->graph_n = env_u32("KITE_CUDA_GRAPH_N", 1);
+    st->graph_n = env_u32("KITE_CUDA_GRAPH_N", graph_default() ? 32 : 1);
     if (st->graph_n < 1) st->graph_n = 1;
     if (st->tp) {
         // low group 2^G0, top group the rest: 2048, or 4096 from 2^20 points per part (RTX 5070:
@@ -2038,6 +2038,9 @@ static void tp_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
 // 20.4k to 60.7k squarings a second at n = 1M, 17.3k to 30.8k at 1.93M; WSL2 42.7k to 68.1k and
 // 27.0k to 34.2k (3C-714, 2026-12-17). Native Linux keeps them off: 0.7 to 5% slower on the RTX
 // 5070. KITE_CUDA_GRAPH=0 or 1 overrides.
+// Where graphs are on by default, each graph holds 32 squarings (KITE_CUDA_GRAPH_N overrides):
+// 4060 Laptop, native Windows, n = 1M, 59.8k to 72.8k squarings a second at the count picked;
+// level at 1.93M and on WSL2 (3C-714, 2026-12-18). Elsewhere 1; on the 5070 32 is level with 1.
 static uint32_t graph_default(void) {
 #ifdef _WIN32
     return 1;
