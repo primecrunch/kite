@@ -2771,3 +2771,14 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Checked: CUDA ctest 7/7; full PRPs on orca, new rule against `KITE_CUDA_G0=11`: 2393·2^7000000−1 RES64 FC13AE955FF45CB9 and 2393·2^10600000−1 RES64 E97551100BF0EE9D from both, no Gerbicz errors.
 - Only tests above about n = 6.6M change shape, so nothing primecrunch runs today gets faster.
 - Blog angle: a tuning rule measured on one card, carried to another, can be right in one half and wrong in the other. Measuring each case of the proposal on our card before writing code took 12 minutes and turned a +24% claim into +5 to 7% at two shapes and a 5 to 9% loss avoided at a third.
+
+## 2026-12-20 10:15 UTC: two 5090 questions answered on a rented card (cuda-todo 7.10 and 9.2)
+
+- First kite work on a card nobody here owns. `vastcrunch bench` (new) rents one GPU on vast.ai with the CUDA devel image, an ssh key and a deadline at which the instance destroys itself. One RTX 5090 in South Korea at $0.497/hr, about 35 minutes used; the whole session cost under $0.60, including a first instance lost to a mistake (below).
+- 7.10, C = 16 top group: branch `cuda-topc16` adds `KITE_CUDA_TOPC=16`. The idea was that at 1.93M the fused top group is 128 blocks against the 5090's 170 SMs, so 16 columns a block (256 blocks) should fill the card. It loses 1 to 3.4% at the count kite picks at every size from 1M to 8M (6% at 3.5M, where it also picks one test fewer). With several tests at once the card is already full; the extra blocks buy nothing and the padded 16-column layout costs. One test alone is unchanged except at 3.5M (+5.4%), and production never runs one test. Residues equal to base on the 5090 and the 5070. Not merged.
+- 9.2, G0 = 12 at 2^19 (3C-714's proposal, measured by them on a 5090, rejected on the 5070 at −5 to −9%): on the 5090 it is level to −1.2%. The 5070's rule holds on the bigger card, so per-card shape timing has nothing to choose where production runs (n about 5.5M, 2^19).
+- Seen on the way: kite's tests-at-once count stops one or two short on the 5090 (4,666,096: picks 5, 7 is +2%; 5.5M: picks 5, 6 to 7 is +0.9%).
+- Gotcha: `rsync -a dir/ host:/root/` as root on the far side gave /root the Mac's uid, sshd's StrictModes then refused the key, and vast.ai gives no other way in. The instance had to be destroyed. Copy into a subdirectory with `--no-perms`.
+- The host capped the 5090 at 500 W (stock 575); it drew 369 W under these loads, so the cap did not matter here. Logged with the results anyway, since a capped card would make absolute numbers incomparable across hosts.
+- Blog angle: "fill the SMs" is the reasoning for one kernel on an idle card. With 5 to 8 independent tests in flight the scheduler fills the card from other tests' blocks, and the per-block cost of the smaller tile is what is left. Two plausible big-card optimisations, both measured in one rented half-hour for under a dollar, both losses.
+

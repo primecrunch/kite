@@ -539,10 +539,33 @@ correctness on the 5070 in orca.
    2,100,001, 2,161,001, 2,170,001, 3.5M, 4,666,096 and 8,000,001, with no Gerbicz errors or retries; forced
    on the branch, G0 = 8, 10 and 12 at 3.5M, `KITE_CUDA_FUSE=0` at 1,927,265 and 2,100,001, G0 = 10
    at 2,100,001.
-10. [ ] **C = 16 top group on big cards.** At 1.93M the fused top group is 128 blocks, under a
+10. [x] **C = 16 top group on big cards.** At 1.93M the fused top group is 128 blocks, under a
     5090's 170 SMs; C = 16 doubles the blocks, halves shared memory, and lets the radix fuse up to
     Gu = 7. Overlaps with 3.1, which is the bigger change.
-    **Needs:** 4090 or 5090 (5.4); on the 5070 only a check that it costs nothing.
+    **Measured 2026-12-20, not adopted: C = 16 is slower on the 5090 at every size.** Branch
+    `cuda-topc16` adds `KITE_CUDA_TOPC=16` (16 columns a block at any Gu; default unchanged).
+    Rented RTX 5090 on vast.ai (`vastcrunch bench`; driver 580.178.04, power limit 500 W of 575),
+    CUDA 12.8 devel image, sm_120 builds of main and the branch. `kite-prst -gpu-tests 2393 n`,
+    fresh caches, order base, 32, 16, 16, 32, base; squarings a second at the count kite chose:
+
+    | n | C = 32 | C = 16 | change |
+    | --- | --- | --- | --- |
+    | 1,000,000 | 218.4k, 219.7k (8) | 216.2k, 216.6k (8) | −1.2% |
+    | 1,927,265 | 173.4k, 172.7k (8) | 169.5k, 169.4k (8) | −2.1% |
+    | 3,500,000 | 102.7k, 102.3k (7) | 96.4k, 96.3k (6) | −6.0% (−3.4% at 7) |
+    | 4,666,096 | 79.8k, 79.8k (5) | 79.1k, 79.2k (6) | −0.8% |
+    | 5,500,000 | 78.6k, 78.4k (5) | 75.8k, 75.9k (5) | −3.4% |
+    | 8,000,001 | 49.1k, 49.1k (4) | 47.8k, 47.7k (4) | −2.7% |
+
+    Base matched the branch's default within 0.5% at every size. With several tests at once the
+    card is already full, so twice the blocks per test buys nothing and the padded (LPAD) 16-column
+    layout costs. One test alone is the same at every size except 3.5M, where C = 16 was 5.4%
+    faster (34.7k against 33.0k): not what production runs. Correct: RES64 D922C4B1858B921A at
+    1,927,265 with C = 16 forced, on the 5090 and the 5070, matching base; ctest 7/7 on the 5070
+    with it forced. Not merged; the branch stays for a 4090 (sm_89, 72 MB L2), not yet tried.
+    Seen on the way: on the 5090 kite's count stops a little early. At 4,666,096 it picks 5 where 7
+    gives 81.4k against 79.8k (+2%), at 5.5M 5 where 6 to 7 give +0.9%, at 1M 8 where 10 gives
+    +0.5 to 1%; base and branch alike. Production runs the chosen count, so this is up to 2% on a 5090.
 11. [x] **Comment 805 (thread 120), a second review.** Checked 2026-12-06 on the 5070:
     - L2 size read from device 0 in `tp_setup`: fixed in 0.1.31, it now asks the context's own
       device. Only a machine with two different GPUs could pick the wrong table size.
@@ -655,6 +678,18 @@ have half a bit a digit more room.
    So the rule was wrong at 3·2^18 and 5·2^18, and 12 is now used there (branch `cuda-g0-radix`);
    at 2^19 the rule was right and 3C's change would cost 5 to 9% on this card. Shape still by
    rule, not timed: the only win is at n above 6.6M.
+   On a 5090 too (2026-12-20, rented, see 7.10; `kite-prst -gpu-tests`, fresh caches, ABBA ×3,
+   branch `cuda-topc16` at its default): G0 = 12 against the rule's 11 at 2^19, squarings a
+   second at the count kite chose (best count in brackets):
+
+   | n | G0 = 11 | G0 = 12 | change |
+   | --- | --- | --- | --- |
+   | 4,666,096 | 79.6k, 79.8k, 79.7k at 5 (81.3k at 7) | 79.6k, 79.7k, 79.9k at 6 (80.3k at 7) | level (−1.2%) |
+   | 5,500,000 | 78.5k, 78.5k, 78.6k at 5 (79.1k at 6) | 78.0k, 78.0k, 78.1k at 6 (78.2k at 7) | −0.6% (−1.1%) |
+
+   So the rule is right at 2^19 on the 5090 as well, and timing the shape per card would find
+   nothing to choose at the sizes production runs. The card drew 369 W of its 500 W limit at
+   2917 MHz during these runs, so the limit did not shape them.
 
 ## Outside kite (primecrunch)
 
