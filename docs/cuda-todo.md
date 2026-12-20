@@ -205,6 +205,10 @@ fairly between streams, which gives the slow last test in each round.
    `KITE_CUDA_GRAPH=1` at 1M, "off" or no line 17.6; `KITE_CUDA_GRAPH=0` writes no graph line;
    graphs' residue at 1,927,265 equals base (D922C4B1858B921A, 5090). Graphs themselves have run
    in production on Windows since 0.1.38.
+   Release binaries, 0.1.42 against 0.1.43, `-gpu-tests`, fresh caches, ABBA, at the count each
+   chose: RTX 5070 (orca) off at 600k, 1M and 1.93M, same counts, within 0.3%. A third RTX 5090
+   (rented, EPYC 7402 host, 600 W): 600k 190k to 356k (+87%), 1M 180 to 186k to 296k (+59 to
+   65%), 1.93M 171 to 176k to 205k (+17 to 20%), all on; 3.5M and 5.5M off, level.
 
 ## 5. Re-check on other cards
 

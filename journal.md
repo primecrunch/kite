@@ -2798,4 +2798,5 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - The 4090 host is a 2017 4-core desktop CPU. Without graphs that 4090 ran at 43% of the 5090's rate at 600k; with them, at 102%. Kernel launch cost belongs to the host and driver as much as the card, so a rule keyed on platform or GPU model would get it wrong; a measurement on the member's own machine gets it right.
 - Cost: about 25 s more per size measured, once per kite version; the client's watchdog allows 10 minutes. Rentals: two cards for about 15 minutes, about $0.25.
 - Blog angle: "which is faster" had three answers on three machines, and the deciding variable on one of them was a CPU from 2017 that never touched the arithmetic.
+- 11:15 UTC, release check (0.1.42 against 0.1.43 release binaries, ABBA): RTX 5070 unchanged within 0.3%, graphs off. A rented 5090 on an EPYC 7402 server CPU gained most of all: +87% at 600k, +59 to 65% at 1M, +17 to 20% at 1.93M, level from 3.5M. Without graphs that 5090 reached 190k squarings a second at 600k against 244k for the 5090 on a Ryzen 7800X3D, so the server CPU was the slower launcher.
 
