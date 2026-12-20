@@ -921,6 +921,7 @@ typedef struct {
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
     int tp;
     int tfuse;  // the radix (3 or 5) fused into the top group's kernel (k_tp), or 0
+    uint32_t topc;  // columns per block in the top group: 32, or 16 (always at Gu = 9)
     uint32_t *wk, *wk2;                    // planar residues: the transform, a multiplier's
     uint2 *tlt, *tlti, *tut, *tuti;        // level twiddles, low and top group (Shoup pairs)
     uint32_t tl_lo, tl_up;                 // their entries per prime
@@ -1285,7 +1286,11 @@ static void tp_setup(cuda_state *st) {
     CK(cudaMalloc(&st->wk2, (size_t)2 * P * 4));
     // Fuse the radix stage into the top group where its R slices of shared memory fit in 48 KB
     // (KITE_CUDA_FUSE=0 turns it off): saves two passes over the data a squaring.
-    uint32_t C = Gu == 9 ? 16 : 32;
+    // 32 columns a block, 16 at Gu = 9 where 32 would not fit 48 KB. KITE_CUDA_TOPC=16 forces 16
+    // at any Gu, twice the blocks: for cards with more SMs than the top group has blocks
+    // (cuda-todo 7.10). Any other value means 32.
+    uint32_t C = Gu == 9 || env_u32("KITE_CUDA_TOPC", 32) == 16 ? 16 : 32;
+    st->topc = C;
     // The limit counts LPAD's pad words, though the 32-column top group no longer has them
     // (tp_si): without them radix 3 would also fuse at Gu = 7 (n around 7M), and that measured
     // 3.3% slower at the best tests at once on the RTX 5070 than the radix stage on its own.
@@ -1978,8 +1983,18 @@ static void tp_low(const cuda_state *st, uint32_t *w, int mode) {
     default: tp_go<12, 1>(st, w, NULL, mode); break;
     }
 }
-// top group: 32 columns per block (128-byte rows), 16 for 512-point columns
+// top group: 32 columns per block (128-byte rows), 16 for 512-point columns or where st->topc says
 static void tp_top(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mode) {
+    if (st->topc == 16 && st->logm - st->G0 < 9) {
+        switch (st->logm - st->G0) {
+        case 4: tp_go_top<4, 16>(st, w, dig, mode); break;
+        case 5: tp_go_top<5, 16>(st, w, dig, mode); break;
+        case 6: tp_go_top<6, 16>(st, w, dig, mode); break;
+        case 7: tp_go_top<7, 16>(st, w, dig, mode); break;
+        default: tp_go_top<8, 16>(st, w, dig, mode); break;
+        }
+        return;
+    }
     switch (st->logm - st->G0) {
     case 4: tp_go_top<4, 32>(st, w, dig, mode); break;
     case 5: tp_go_top<5, 32>(st, w, dig, mode); break;
