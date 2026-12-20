@@ -2363,6 +2363,8 @@ static void cuda_from_digits(kite_ctx *ctx, kite_num *x, const int64_t *dig) {
     free(v);
 }
 
+extern "C" uint32_t kite_cuda_transform_len(const kite_ctx *ctx) { return ST(ctx)->P; }
+
 // ---- tests per GPU ----------------------------------------------------------------------------
 
 extern "C" const char *kite_cuda_device_name(void) {

@@ -2800,3 +2800,23 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Blog angle: "which is faster" had three answers on three machines, and the deciding variable on one of them was a CPU from 2017 that never touched the arithmetic.
 - 11:15 UTC, release check (0.1.42 against 0.1.43 release binaries, ABBA): RTX 5070 unchanged within 0.3%, graphs off. A rented 5090 on an EPYC 7402 server CPU gained most of all: +87% at 600k, +59 to 65% at 1M, +17 to 20% at 1.93M, level from 3.5M. Without graphs that 5090 reached 190k squarings a second at 600k against 244k for the 5090 on a Ryzen 7800X3D, so the server CPU was the slower launcher.
 
+
+## 2026-12-20 22:45 UTC: `kite time` and `kite throughput` stopped the clock before the GPU finished
+
+- Found while benchmarking against PRPS on orca's RTX 5070 (primecrunch journal, same date). `time` and
+  `throughput`'s worker read the clock straight after `kite_square_n`, which on CUDA only queues work. With
+  graphs on, `pace()` runs once per graph, so about 32 graphs of 32 squarings are queued when the clock
+  stops. At n = 700k: 1,000 iterations read 0.3 us, 10,000 read 14.0, 50,000 read 15.4; graphs off 15.8.
+  Solving for the unseen queue from the 10,000 and 50,000 readings gives ~1,100 squarings and 15.75 us.
+- Fix (tools/kite.c): `wait_for()` reads the limbs back, which syncs the stream; called after
+  the warm-up and before each clock stop in `time` and in `throughput`'s worker. On orca (GPU shared
+  with crunch at the time) 1,000 and 10,000 iterations now read 35.1 and 33.2 us. Mac quick suite 24/24.
+- Not affected: real tests (Gerbicz checks and the result read-back wait for the GPU) and
+  `kite_cuda_best_tests`, whose `conc_run` reads the limbs back, so graph and field choices were measured
+  right. `tune` times CPU FFT orders only.
+- Only sizes where graphs are on read low. On the 5070 that was 700k in the PRPS sweep; the rest moved
+  0.1-0.7 us.
+- `kite time`'s "FFT" figure was ctx->L, the CPU FFT choice, which CUDA ignores; its transform is st->P.
+  New `kite_transform_len()` returns the backend's own length (st->P on CUDA, ctx->L otherwise), and
+  `time` and `throughput` print it as "NTT" on CUDA: 700k 65536, 5.5M 524288, 12M 1048576 on the 5070,
+  matching KITE_CUDA_KBENCH=1. kite-prst's output is unchanged (the client parses it).

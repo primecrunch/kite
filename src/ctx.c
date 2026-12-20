@@ -412,6 +412,15 @@ void kite_ctx_free(kite_ctx *ctx) {
 }
 
 uint32_t kite_fft_len(const kite_ctx *ctx) { return ctx->L; }
+#ifdef KITE_HAVE_CUDA
+uint32_t kite_cuda_transform_len(const kite_ctx *ctx);
+#endif
+uint32_t kite_transform_len(const kite_ctx *ctx) {
+#ifdef KITE_HAVE_CUDA
+    if (ctx->ops == &kite_cuda_ops) return kite_cuda_transform_len(ctx);
+#endif
+    return ctx->L;
+}
 const char *kite_backend_name(const kite_ctx *ctx) { return ctx->ops->name; }
 int kite_exact(const kite_ctx *ctx) { return ctx->ops->exact; }
 uint32_t kite_variant(const kite_ctx *ctx) { return ctx->variant; }

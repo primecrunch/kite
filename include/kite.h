@@ -50,6 +50,10 @@ typedef struct {
 kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o);
 void kite_ctx_free(kite_ctx *ctx);
 uint32_t kite_fft_len(const kite_ctx *ctx);
+// The length of the transform ctx squares with: kite_fft_len on the CPU backends; on CUDA the NTT
+// length, which the GPU backend chooses itself from k and n (kite_fft_len is then only the CPU
+// choice, and unused).
+uint32_t kite_transform_len(const kite_ctx *ctx);
 const char *kite_backend_name(const kite_ctx *ctx);
 // 1 if the backend's arithmetic reports no round-off (CUDA): an error in it is not seen as a high
 // round-off, so a result outside a Gerbicz check needs a second run at another variant.

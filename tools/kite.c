@@ -54,6 +54,16 @@ static int parse_number(int argc, char **argv, int i, uint64_t *k, uint64_t *n) 
     return 2;
 }
 
+// Return once every squaring queued on x has run. The CUDA backend only queues work (graphs run
+// up to about 1,000 squarings ahead), so a timer stopped without this counts launches, not
+// squarings: kite time read 14.0 us at n = 700k on the RTX 5070 against 15.8 us measured with it.
+// Reading the value back waits for the GPU; on the CPU backends the work is already done.
+static void wait_for(kite_ctx *ctx, const kite_num *x) {
+    uint64_t *l = malloc(kite_limbs(ctx) * sizeof *l);
+    kite_get_limbs(ctx, x, l);
+    free(l);
+}
+
 // ---- throughput -------------------------------------------------------------
 
 typedef struct {
@@ -74,6 +84,7 @@ static void *tp_worker(void *a) {
     kite_num *x = kite_num_new(ctx);
     kite_set_u64(ctx, x, 3);
     kite_square_n(ctx, x, 5);
+    wait_for(ctx, x);
     atomic_fetch_add(t->ready, 1);
     while (atomic_load(t->ready) > 0) {}  // start together
     double t0 = now();
@@ -82,6 +93,7 @@ static void *tp_worker(void *a) {
         kite_square_n(ctx, x, 64);
         it += 64;
     }
+    wait_for(ctx, x);
     t->secs = now() - t0;
     t->iters = it;
     kite_num_free(ctx, x);
@@ -238,12 +250,18 @@ int main(int argc, char **argv) {
             return 1;
         }
         kite_num *x = kite_num_new(ctx);
-        printf("%" PRIu64 "*2^%" PRIu64 "-1  FFT %u (%.2f bits/word)  backend %s\n", k, n,
-               kite_fft_len(ctx), (double)n / kite_fft_len(ctx), kite_backend_name(ctx));
+        if (kite_exact(ctx))  // CUDA: its own NTT length; kite_fft_len is the unused CPU choice
+            printf("%" PRIu64 "*2^%" PRIu64 "-1  NTT %u  backend %s\n", k, n, kite_transform_len(ctx),
+                   kite_backend_name(ctx));
+        else
+            printf("%" PRIu64 "*2^%" PRIu64 "-1  FFT %u (%.2f bits/word)  backend %s\n", k, n,
+                   kite_fft_len(ctx), (double)n / kite_fft_len(ctx), kite_backend_name(ctx));
         kite_set_u64(ctx, x, 3);
         kite_square_n(ctx, x, 10);
+        wait_for(ctx, x);
         double t0 = now();
         kite_square_n(ctx, x, iters);
+        wait_for(ctx, x);
         double dt = now() - t0;
         printf("%.3f ms/iter  (%.1f us)  maxerr %.4f\n", dt * 1e3 / iters, dt * 1e6 / iters,
                kite_max_roundoff(ctx));
@@ -259,8 +277,10 @@ int main(int argc, char **argv) {
             return 1;
         }
         o.fft_len = kite_fft_len(c0);
+        int ntt = kite_exact(c0);
+        uint32_t len = kite_transform_len(c0);
         kite_ctx_free(c0);
-        printf("%" PRIu64 "*2^%" PRIu64 "-1  FFT %u\n", k, n, o.fft_len);
+        printf("%" PRIu64 "*2^%" PRIu64 "-1  %s %u\n", k, n, ntt ? "NTT" : "FFT", len);
         char buf[256];
         snprintf(buf, sizeof buf, "%s", cfg);
         double best = 0;
