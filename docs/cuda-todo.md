@@ -59,6 +59,32 @@ How a change gets built, measured, checked and released: [cuda-workflow.md](cuda
    5090 (18.7 when the gap above was measured). So the gap is in how fast each kernel runs, not in
    the plan: `ncu` both programs kernel by kernel on the 5070 (`PRPS --bench-square 1129 2 1927265
    -1 <iters>`) and compare achieved occupancy, eligible warps and DRAM/L2 bytes per pass.
+   **Kernel times measured 2026-12-20 on a rented 5090** (kite 0.1.42 built for sm_120, PRPS 2.9
+   release binary, `nsys` with `--cuda-graph-trace=node`; `ncu` refused there, ERR_NVGPUCTRPERM,
+   so occupancy and bytes still need orca, where PRPS may not run). One test, medians per squaring:
+
+   | part | kite 1,927,265 | PRPS 1,927,265 | kite 5.5M | PRPS 5.5M |
+   | --- | --- | --- | --- | --- |
+   | transform length | 196,608 | 196,608 | 524,288 | 655,360 |
+   | top group fwd + inv | 5.44 + 5.44 | 3.14 + 2.74 | 6.22 + 6.22 | 5.70 + 5.86 |
+   | low group with square | 4.91 | 4.46 | 6.78 | 6.82 |
+   | carry | 5.28 | 5.33 + 2.39 | 6.50 | 5.02 + 2.69 |
+   | kernels | 21.1 | 18.1 | 25.7 | 26.1 |
+   | GPU idle between kernels | 5.5 | ~0 (graphs) | 6.9 | ~0 |
+   | wall | 26.6 | 18.1 | 32.6 | 26.2 |
+
+   So at 5.5M, where production runs, kite's kernels are as fast as PRPS's and the single-test
+   gap is all launch gaps, which several tests at once fill anyway. At 1.93M PRPS's fused top
+   group (Gu = 5, radix 3) takes 5.9 µs against kite's 10.9: that is the kernel gap. kite's: grid
+   64×2, 192 threads, 56 registers, 12 KB shared. Next step for it: read PRPS's
+   `ntt_top_fused_dif/dit_kernel` against `k_tp<5, 32, 3>`.
+   Graphs on the 5090 (`KITE_CUDA_GRAPH=1 KITE_CUDA_GRAPH_N=32`, off by default on native Linux
+   since the 5070 measured them slower): one test 26.6 to 19.3 µs at 1.93M. `-gpu-tests`, fresh
+   caches, ABBA, at the count kite chose: 1M 218.7k to 283.1k (+29%), 1.93M 172.2k to 197.0k
+   (+14%), 3.5M 101.2k to 102.3k/105.0k (+1 to 4%), 4,666,096 and 5.5M level, 8,000,001 −2% (it
+   picks 3 instead of 4; level at 4). RES64 D922C4B1858B921A at 1,927,265 with graphs. So graphs
+   should be chosen per card and size, by timing them in the tests-at-once measurement as two
+   primes against Goldilocks already is, not by platform alone. Done in 4.5.
 
 The 5070 is in orca, which is also the primecrunch prod DB host. It no longer runs crunch
 (2026-12-05). An orphaned `kite-prst -host` from the old client was still holding 168 MiB on the GPU,
@@ -151,6 +177,34 @@ fairly between streams, which gives the slow last test in each round.
    after 30. Since 0.1.24: 1 s of warm-up, then two primes, Goldilocks, Goldilocks, two primes,
    about 0.5 s each, the faster of each kept. Two primes still wins at 1M, 1.93M and 4.67M on
    the 5070 (16.9 against 22.9, 24.5 against 30.2, 51.9 against 55.3 µs).
+5. [x] **Graphs or not, timed per GPU and transform** (2026-12-20, branch `cuda-graph-choice`).
+   `kite_cuda_best_tests` sweeps the counts with graphs off and on (32 squarings a graph) and
+   keeps graphs only if their best rate beats the platform default's by 2% (`GRAPH_MARGIN`); the
+   choice is a line of its own in the tests cache, `<tests key>|graphs on|off <rate off> <rate on>`,
+   which `graph_mode` reads for every new context. `kite_cuda_known_tests` counts a size as known
+   only with that line. `KITE_CUDA_GRAPH` still overrides, and then only its mode is measured.
+   `graph_default` (Windows and WSL2 on) is now only the first mode tried and the fallback.
+   Measuring a size takes about twice as long (about 25 s on a 5090). Best squarings a second off
+   → on, two fresh-cache runs each, choice in brackets:
+
+   | n | RTX 5070, orca (Core Ultra 7 270K) | RTX 4090, rented (i7-7700) | RTX 5090, rented (Ryzen 7800X3D) |
+   | --- | --- | --- | --- |
+   | 600,000 | 261.9k → 266.5k (off, on) | 104.0k → 334.8k (on, on) | 242.5k → 328.0k (on, on) |
+   | 1,000,000 | 183.1k → 182.2k (off, off) | 91.8k → 265.7k (on, on) | 220.3k → 281.6k (on, on) |
+   | 1,927,265 | 85.4k → 84.7k (off, off) | 75.7k → 159.4k (on, on) | 171.2k → 197.6k (on, on) |
+   | 3,500,000 | 41.4k → 41.1k (off, off) | 65.2k → 82.1k (on, on) | 101.5k → 104.3k (on, on) |
+   | 5,500,000 | 33.4k → 33.7k (off, off) | 59.6k → 63.6k (on, on) | 77.8k → 79.0k (off, on) |
+   | 8,000,001 | 16.9k → 17.1k (off, off) | 37.1k → 38.1k (on, on) | 48.0k → 48.3k (off, off) |
+   | 12,000,000 | 9.0k → 9.1k (off, off) | 18.8k → 19.2k (on, on) | 27.6k → 27.8k (off, off) |
+
+   Where the two runs differ the gain is at the 2% margin, so either answer is within 2%. The 4090
+   shows why this cannot be a rule of the card: on a 2017 4-core host, stream launches cannot keep
+   up, so without graphs it runs at under half the 5090's rate at 600k, and with them nearly level.
+   The gain belongs to the card and host together, which only a measurement on the member's
+   machine sees. Checked: CUDA ctest 7/7 on the 5070; a cached "on" gives the same 16.0 µs as
+   `KITE_CUDA_GRAPH=1` at 1M, "off" or no line 17.6; `KITE_CUDA_GRAPH=0` writes no graph line;
+   graphs' residue at 1,927,265 equals base (D922C4B1858B921A, 5090). Graphs themselves have run
+   in production on Windows since 0.1.38.
 
 ## 5. Re-check on other cards
 

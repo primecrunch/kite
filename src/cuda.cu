@@ -963,6 +963,7 @@ static uint32_t env_u32(const char *name, uint32_t def) {
 
 static void launch_up(const cuda_state *st, uint64_t *x, int mode, int flags, int prepare = 0);
 static uint32_t graph_default(void);
+static int graph_mode(const cuda_state *st);
 
 // Setup's copies go on the context's own stream, never the legacy one, and setup waits on that
 // stream alone: a device-wide wait would hold the new test until every other test's queued work
@@ -1547,8 +1548,8 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     CK(cudaStreamCreateWithFlags(&st->s, cudaStreamNonBlocking));  // first: setup's copies use it
     for (int i = 0; i < 2; i++)
         CK(cudaEventCreateWithFlags(&st->pace_ev[i], cudaEventBlockingSync | cudaEventDisableTiming));
-    st->graph = (int)env_u32("KITE_CUDA_GRAPH", graph_default());
-    st->graph_n = env_u32("KITE_CUDA_GRAPH_N", graph_default() ? 32 : 1);
+    st->graph = graph_mode(st);
+    st->graph_n = env_u32("KITE_CUDA_GRAPH_N", st->graph ? 32 : 1);
     if (st->graph_n < 1) st->graph_n = 1;
     if (st->tp) {
         // low group 2^G0, top group the rest: 2048, or 4096 from 2^20 points per part (RTX 5070:
@@ -2039,7 +2040,8 @@ static void tp_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
 // RTX 4060 Laptop, kite-prst -gpu-tests at the count picked, graphs off to on: native Windows
 // 20.4k to 60.7k squarings a second at n = 1M, 17.3k to 30.8k at 1.93M; WSL2 42.7k to 68.1k and
 // 27.0k to 34.2k (3C-714, 2026-12-17). Native Linux keeps them off: 0.7 to 5% slower on the RTX
-// 5070. KITE_CUDA_GRAPH=0 or 1 overrides.
+// 5070. KITE_CUDA_GRAPH=0 or 1 overrides. This is only the default: kite_cuda_best_tests times
+// both ways per GPU and transform, and graph_mode uses what it chose.
 // Where graphs are on by default, each graph holds 32 squarings (KITE_CUDA_GRAPH_N overrides):
 // 4060 Laptop, native Windows, n = 1M, 59.8k to 72.8k squarings a second at the count picked;
 // level at 1.93M and on WSL2 (3C-714, 2026-12-18). Elsewhere 1; on the 5070 32 is level with 1.
@@ -2049,6 +2051,21 @@ static uint32_t graph_default(void) {
 #else
     return access("/dev/dxg", F_OK) == 0;
 #endif
+}
+
+// Set while kite_cuda_best_tests times one mode against the other: 0 or 1 makes every new context
+// use it; -1 otherwise.
+static int graph_force = -1;
+static int graph_lookup(const cuda_state *st);
+
+// Whether st squares through graphs: KITE_CUDA_GRAPH=0 or 1 if set, else what the tests-at-once
+// measurement chose for this GPU and transform (kite_cuda_best_tests), else graph_default.
+static int graph_mode(const cuda_state *st) {
+    const char *e = getenv("KITE_CUDA_GRAPH");
+    if (e && *e) return atoi(e) != 0;
+    if (graph_force >= 0) return graph_force;
+    int g = graph_lookup(st);
+    return g >= 0 ? g : (int)graph_default();
 }
 
 // One squaring's kernels on st->s, swapping x->g and st->r.
@@ -2452,7 +2469,8 @@ static double conc_rate(uint64_t k, uint64_t n, int c, uint64_t iters) {
     return rate;
 }
 
-// Tests-at-once cache: one line per kite version, GPU and transform, "<key> <best> <rate 1..6>".
+// Tests-at-once cache: one line per kite version, GPU and transform, "<key> <best> <rate 1..>",
+// the rates with graphs or without as chosen (graph_lookup reads that choice's own line).
 // $KITE_CUDA_TESTS_CACHE, else ~/.kite/cuda_tests.txt.
 static int tests_path(char *path, size_t len) {
     const char *e = getenv("KITE_CUDA_TESTS_CACHE"), *home = plat_home();
@@ -2468,6 +2486,20 @@ static void tests_key(const cuda_state *st, char *key, size_t len) {
     for (char *c = key; *c; c++)
         if (*c == ' ') *c = '_';
 }
+// The graph choice, a line of its own in the same file: "<tests key>|graphs <on|off> <rate off>
+// <rate on>", the best squarings a second of each. 1 on, 0 off, -1 absent.
+static int graph_lookup(const cuda_state *st) {
+    char key[400], path[512], line[1024], kk[420], v[8];
+    tests_key(st, key, sizeof key);
+    strncat(key, "|graphs", sizeof key - strlen(key) - 1);
+    FILE *f = tests_path(path, sizeof path) ? fopen(path, "r") : NULL;
+    if (!f) return -1;
+    int r = -1;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "%419s %7s", kk, v) == 2 && !strcmp(kk, key)) r = !strcmp(v, "on");
+    fclose(f);
+    return r;
+}
 static int tests_lookup(const char *key) {  // 0 when absent
     char path[512], line[1024], kk[400];
     int best = 0, v;
@@ -2479,9 +2511,9 @@ static int tests_lookup(const char *key) {  // 0 when absent
     return best;
 }
 
-// What kite_cuda_best_tests returns for this size when both of its measurements, the field
-// (cuda_init) and the tests at once, are cached; 0 when either still has to be measured. No GPU
-// time.
+// What kite_cuda_best_tests returns for this size when all of its measurements, the field
+// (cuda_init), graphs or not and the tests at once, are cached; 0 when any still has to be
+// measured. No GPU time.
 extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
     int ndev = 0;
     if (cudaGetDeviceCount(&ndev) != cudaSuccess || ndev == 0) return 0;
@@ -2496,6 +2528,8 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
     memset(&st, 0, sizeof st);
     choose_size(&c, &st, field, 0);
     tests_key(&st, key, sizeof key);
+    const char *e = getenv("KITE_CUDA_GRAPH");
+    if (!(e && *e) && graph_lookup(&st) < 0) return 0;
     return tests_lookup(key);
 }
 
@@ -2517,6 +2551,29 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
 // which leaves a 5090 or a data-centre card half empty.
 #define TESTS_WARM_SECS 2.0
 #define TESTS_SECS 1.0
+#define GRAPH_MARGIN 1.02
+
+// One sweep of the counts as above, with whatever graph_force says: fills rate[1..*last] and
+// returns the best rate.
+static double tests_sweep(uint64_t k, uint64_t n, uint64_t iters, double *rate, int *last) {
+    double top = 0;
+    int flat = 0;  // counts in a row that added under 1%
+    *last = 0;
+    while (*last < TESTS_MAX && flat < 2) {
+        int c = ++*last;
+        rate[c] = conc_rate(k, n, c, iters / (uint64_t)c + 50);
+        flat = rate[c] < 1.01 * top ? flat + 1 : 0;
+        if (rate[c] > top) top = rate[c];
+        if (rate[c] == 0) break;  // does not fit
+    }
+    for (int c = *last; c >= 1; c--) {
+        double r = conc_rate(k, n, c, iters / (uint64_t)c + 50);
+        if (r > rate[c]) rate[c] = r;
+        if (rate[c] > top) top = rate[c];
+    }
+    return top;
+}
+
 extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
     int best = kite_cuda_known_tests(k, n);
     if (best > 0) return best;
@@ -2534,26 +2591,32 @@ extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
     uint64_t iters = (uint64_t)(TESTS_SECS * 1e6 / (us > 1 ? us : 1));  // per count, as one test alone
     if (iters < 500) iters = 500;
     conc_rate(k, n, 2, (uint64_t)(TESTS_WARM_SECS / TESTS_SECS * (double)iters) / 2);
-    double rate[TESTS_MAX + 1] = {0}, top = 0;
-    int last = 0, flat = 0;  // highest count measured; counts in a row that added under 1%
-    while (last < TESTS_MAX && flat < 2) {
-        int c = ++last;
-        rate[c] = conc_rate(k, n, c, iters / (uint64_t)c + 50);
-        flat = rate[c] < 1.01 * top ? flat + 1 : 0;
-        if (rate[c] > top) top = rate[c];
-        if (rate[c] == 0) break;  // does not fit
+    // Both ways of launching, unless KITE_CUDA_GRAPH fixes one: the platform's default first.
+    const char *ge = getenv("KITE_CUDA_GRAPH");
+    int fixed = ge && *ge, first = fixed ? atoi(ge) != 0 : (int)graph_default();
+    double rate[2][TESTS_MAX + 1] = {{0}}, top[2] = {0, 0};
+    int last[2] = {0, 0};
+    for (int m = 0; m < (fixed ? 1 : 2); m++) {
+        int g = m ? !first : first;
+        graph_force = g;
+        top[g] = tests_sweep(k, n, iters, rate[g], &last[g]);
     }
-    for (int c = last; c >= 1; c--) {
-        double r = conc_rate(k, n, c, iters / (uint64_t)c + 50);
-        if (r > rate[c]) rate[c] = r;
-        if (rate[c] > top) top = rate[c];
-    }
+    graph_force = -1;
+    // Graphs replace a stream launch per kernel with one graph launch per GRAPH_N squarings, which
+    // pays where the host cannot launch kernels as fast as the card runs them. Not a rule of the
+    // platform alone: on a rented RTX 5090 (native Linux, 2026-12-20) graphs were +29% at the
+    // count picked at n = 1M, +14% at 1.93M, level from 4.67M and 2% down at 8M; on the RTX 5070
+    // 0.7 to 5% slower. The other mode must win by GRAPH_MARGIN, so noise keeps the default.
+    int g = first;
+    if (!fixed && top[!first] > GRAPH_MARGIN * top[first]) g = !first;
     best = 1;
-    while (best < last && rate[best] < 0.97 * top) best++;
+    while (best < last[g] && rate[g][best] < 0.97 * top[g]) best++;
     FILE *f;
     if (tests_path(path, sizeof path) && (f = fopen(path, "a"))) {
+        // the graph line first: kite_cuda_known_tests counts a size as known only with both
+        if (!fixed) fprintf(f, "%s|graphs %s %.0f %.0f\n", key, g ? "on" : "off", top[0], top[1]);
         fprintf(f, "%s %d", key, best);
-        for (int c = 1; c <= last; c++) fprintf(f, " %.0f", rate[c]);
+        for (int c = 1; c <= last[g]; c++) fprintf(f, " %.0f", rate[g][c]);
         fprintf(f, "\n");
         fclose(f);
     }

@@ -2782,3 +2782,20 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - The host capped the 5090 at 500 W (stock 575); it drew 369 W under these loads, so the cap did not matter here. Logged with the results anyway, since a capped card would make absolute numbers incomparable across hosts.
 - Blog angle: "fill the SMs" is the reasoning for one kernel on an idle card. With 5 to 8 independent tests in flight the scheduler fills the card from other tests' blocks, and the per-block cost of the smaller tile is what is left. Two plausible big-card optimisations, both measured in one rented half-hour for under a dollar, both losses.
 
+## 2026-12-20 10:30 UTC: kite against PRPS kernel by kernel on a rented 5090 (cuda-todo 1.4)
+
+- Second rented 5090, about 15 minutes. `ncu` is refused in vast containers (ERR_NVGPUCTRPERM), as expected; `nsys` kernel tracing works (CUPTI activity, no counters). The devel image does not ship `nsys`: `apt-get install cuda-nsight-systems-12-8`.
+- PRPS 2.9's release binary (sha256 checked; its SHA256SUMS has CRLF endings, so `shasum -c` fails until they are stripped) runs its squarings in CUDA graphs, so nsys needs `--cuda-graph-trace=node` to see its kernels.
+- At 1.93M, one test: kite 26.6 µs a squaring, PRPS 18.1. Of kite's 8.5 µs extra, 5 is the fused top group (10.9 against 5.9 for forward and inverse) and 5.5 is the GPU idle between kite's stream launches; kite's carry is 2.4 µs faster than PRPS's two carry kernels.
+- At 5.5M, where production runs, kite's kernels total 25.7 µs against PRPS's 26.1 (PRPS on a longer transform, 655,360 against 524,288). The single-test gap there is only launch gaps, which several tests at once fill. So at production n, PRPS's single-test lead says nothing about kite's throughput.
+- Graphs on the 5090 at the count kite chose: +29% at 1M, +14% at 1.93M, +1 to 4% at 3.5M, level at 4.67M and 5.5M, −2% at 8M (the count drops by one). On the 5070 graphs were slower, so the platform rule (graphs on Windows and WSL2 only) is wrong for this card. Graphs should be another axis of the tests-at-once measurement.
+- Blog angle: the same comparison at two sizes gives opposite answers. At 1.93M another program is 1.47× faster; at 5.5M the kernels are level and the lead is all in launch gaps, which production's concurrency already hides. Where you profile decides which bottleneck you find.
+
+## 2026-12-20 11:00 UTC: graphs or not, measured per machine (branch cuda-graph-choice)
+
+- Andy: production runs n = 600k to 12M, so the 5090's graph gains at 1M to 3.5M count. `kite_cuda_best_tests` now sweeps tests-at-once with graphs off and on and caches the winner per GPU and transform (2% margin to leave the platform default); every new context reads it. Table in cuda-todo 4.5.
+- 5070 (orca): off everywhere, as the platform rule had it (600k sits on the margin). 5090 (rented, Ryzen 7800X3D host): on from 600k to 3.5M, +35% to +3%, off from 8M. 4090 (rented, i7-7700 host): on at every size, ×3.2 at 600k, ×2.9 at 1M, ×2.1 at 1.93M, +27% at 3.5M, +2 to 7% above.
+- The 4090 host is a 2017 4-core desktop CPU. Without graphs that 4090 ran at 43% of the 5090's rate at 600k; with them, at 102%. Kernel launch cost belongs to the host and driver as much as the card, so a rule keyed on platform or GPU model would get it wrong; a measurement on the member's own machine gets it right.
+- Cost: about 25 s more per size measured, once per kite version; the client's watchdog allows 10 minutes. Rentals: two cards for about 15 minutes, about $0.25.
+- Blog angle: "which is faster" had three answers on three machines, and the deciding variable on one of them was a CPU from 2017 that never touched the arithmetic.
+
