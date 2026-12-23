@@ -1,0 +1,18 @@
+version: 2
+
+updates:
+  # The workflows' actions are kite's only dependencies that Dependabot can track. GMP comes from
+  # Homebrew, and the CUDA toolkit version is set in the tools/build-*-cuda scripts.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    # Monthly, as every pull request builds on two macOS runners, Linux and Windows.
+    schedule:
+      interval: "monthly"
+    # Skip versions under a week old: the release workflow runs these with write access to the repo.
+    cooldown:
+      default-days: 7
+    # One pull request for all, majors included, so upload-artifact and download-artifact move together.
+    groups:
+      github-actions:
+        applies-to: "version-updates"
+        patterns: ["*"]

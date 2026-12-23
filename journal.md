@@ -2820,3 +2820,11 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
   New `kite_transform_len()` returns the backend's own length (st->P on CUDA, ctx->L otherwise), and
   `time` and `throughput` print it as "NTT" on CUDA: 700k 65536, 5.5M 524288, 12M 1048576 on the 5070,
   matching KITE_CUDA_KBENCH=1. kite-prst's output is unchanged (the client parses it).
+
+## 2026-12-23 11:10 UTC: Dependabot for the GitHub Actions
+- Added .github/dependabot.yaml. kite has no package manager manifests, so the workflows' actions are all
+  Dependabot can track; the CUDA toolkit and GMP are not covered.
+- Monthly and in one grouped pull request, because each one runs the macOS, Linux and Windows builds and
+  upload-artifact and download-artifact should move together. New versions wait 7 days, since the release
+  workflow runs these actions with contents: write.
+- Pull requests do not run the release workflow, so an artifact action bump is first exercised by a tag.
