@@ -1,296 +1,268 @@
 # kite
 
-Fast modular squaring of large integers modulo Riesel numbers N = k·2^n − 1 on Apple Silicon,
-built for Fermat probable-prime testing. Hot kernels are generated AArch64 NEON assembly; a
-thin C layer handles setup, threading, error checking and the API.
+kite tests whether very large numbers of the form **k·2^n − 1** are prime. These are called Riesel
+numbers, and the ones people search today have hundreds of thousands to millions of digits.
 
-## Build and test
+It runs on **Apple Silicon Macs** and on **NVIDIA graphics cards** under Linux and Windows. It is
+free and open source, and it is one of the programs behind
+[primecrunch](https://primecrunch.com), a shared search for new primes.
+
+- [Download](#download): ready-made programs, nothing to compile
+- [Test your first number](#test-your-first-number)
+- [How fast is it?](#how-fast-is-it)
+- [Use kite in your own project](#use-kite-in-your-own-project)
+- [Build from source](#build-from-source)
+
+**Just want to help find primes?** You don't need to download kite yourself. The
+[primecrunch](https://primecrunch.com) client includes it, picks numbers nobody has tested yet and
+reports the results for you.
+
+## Download
+
+Get the file for your computer from the
+**[latest release](https://github.com/primecrunch/kite/releases/latest)**:
+
+| Your computer | File to download | You also need |
+|---|---|---|
+| Mac with an M1 or later chip | `kite-…-macos-arm64.tar.gz` | macOS 11 or later |
+| Windows PC with an NVIDIA card | `kite-…-windows-amd64-cuda.zip` | Windows 10 (1803) or later, NVIDIA driver 580 or newer |
+| Linux PC with an NVIDIA card | `kite-…-linux-amd64-cuda.tar.gz` | glibc 2.34 or newer (Ubuntu 22.04, for example), NVIDIA driver 580 or newer |
+
+The NVIDIA card must be an RTX 20 series or later. There is no download for Intel Macs, AMD or Intel
+graphics, or PCs without an NVIDIA card; for those, use [PRST](https://github.com/patnashev/prst).
+
+kite has no window or buttons: you type commands into a terminal. There is no installer either, so
+to remove it, delete the folder.
+
+## Test your first number
+
+These steps test 3·2^234760 − 1, a known prime with 70,671 digits. It takes about 15 seconds on an
+M4 Pro Mac.
+
+### Mac
+
+Open **Terminal** (press Cmd+Space and type "Terminal"), then paste:
 
 ```sh
-cmake -S . -B build && cmake --build build -j
-cd build && ctest -LE long        # quick suite (GMP comparisons, asm kernel tests, known residues)
-ctest -L long                     # adds 9357*2^369717-1 (primecrunch residue)
+cd ~/Downloads
+tar xf kite-*-macos-arm64.tar*
+xattr -dr com.apple.quarantine kite-*-macos-arm64/
+cd kite-*-macos-arm64/
+./kite-prst "3*2^234760-1"
 ```
 
-GMP (Homebrew) is needed only for the tests and `gmp_ref`.
+The `xattr` line is there because the programs are not notarised by Apple, so macOS blocks them when
+they come from a browser. It removes that block for this folder only.
 
-## Benchmark CLI
+### Windows
+
+Right-click the zip and choose **Extract All**. Open the extracted folder that contains
+`kite-prst.exe`, right-click an empty area, choose **Open in Terminal**, then paste:
+
+```powershell
+$env:KITE_BACKEND = "cuda"
+.\kite-prst.exe -gpu-info
+.\kite-prst.exe "3*2^234760-1"
+```
+
+### Linux
 
 ```sh
-build/kite prp "9357*2^369717-1" --expect F5FDA01218F20439
-# 9357*2^369717-1 is composite  RES64 F5FDA01218F20439  FFT 28672  26.2 s (70.9 us/iter) ...
-# MATCH expected F5FDA01218F20439
-
-build/kite prp 69 24612729 --threads 8 --ckpt 69.ckpt   # record-size test, resumable
-build/kite time 9357 369717                             # us per squaring
-build/kite throughput 9357 369717 --configs 10x1,5x2,2x5 # tests x threads splits
-build/kite tune 8192 196608 --out ~/.kite/fft_times.txt # measure FFT lengths
+tar xf kite-*-linux-amd64-cuda.tar.gz
+cd kite-*-linux-amd64-cuda/
+export KITE_BACKEND=cuda
+./kite-prst -gpu-info
+./kite-prst "3*2^234760-1"
 ```
 
-RES64 is the low 64 bits of 3^(N−1) mod N in upper-case hex (primecrunch convention). A PRP has
-RES64 `0000000000000001`. `--expect` makes the exit status reflect the comparison.
+On Windows and Linux, `KITE_BACKEND=cuda` tells kite to use the graphics card; without it the test
+runs on the processor, which is far slower. `-gpu-info` lists the cards kite can use.
 
-Options: `--threads T`, `--fft L` (force a length), `--order 0..3` (force an FFT stage order),
-`--backend neon|c2p|ref`, `--base B`,
-`--ckpt FILE` / `--ckpt-secs S` (checkpoint/resume), `--block B` (Gerbicz block),
-`--fault ITER` (inject a digit error to exercise the Gerbicz check).
+### Reading the result
 
-## PRST-compatible CLI (`kite-prst`)
-
-`build/kite-prst` accepts a subset of PRST's command line for k·2^n − 1: Fermat tests,
-`-proof save/build/cert`, the LLR (Morrison) test, and progress output, with checkpoints on
-SIGTERM. Other tests and options are passed to PRST (`$KITE_PRST`, or `prst` next to
-`kite-prst`). Proof points, products and certificates are byte-identical to PRST 14.0's, each
-program verifies the other's certificates, and LLR gives PRST's P, verdict and RES64; see
-`docs/prst-compat.md`.
-
-```sh
-build/kite-prst "9001*2^2000003-1" -d -fermat a 3 -proof save 512
-build/kite-prst "9001*2^2000003-1" -d -fermat a 3 -proof build 512
-build/kite-prst "9001*2^2000003-1" -d -proof cert prst_<fingerprint>.cert
+```
+3*2^234760-1 is prime! Time: 14.4 s.
 ```
 
-PRST is by Pavel Atnashev (https://github.com/patnashev/prst). The proof code in
-`src/prstproof.c` reimplements PRST's proof construction and file format so the two
-interoperate.
+A number that is not prime gives a line like this:
 
-### kite vs PRST
+```
+3*2^50000-1 is not a probable prime. Have you run Fermat test first? RES64: 61DFF62EB14A4BFA, time: 1.2 s.
+```
 
-`tools/kite-bench.sh` runs both programs on the same Fermat and LLR tests, one test alone and
-then one per core, checks the residues and writes a Markdown report. Each release carries a
-copy that downloads kite and PRST 14.0 and checks their SHA-256s:
+or, when a small factor turns up straight away, `is not prime, divisible by 5`.
+
+**RES64** is a fingerprint of the calculation. Two programs running the same kind of test on the same
+number should get the same RES64, which is how results are double-checked.
+
+Now try your own: put another odd number in place of 3 (below about a billion) and any whole number
+in place of 234760. Most numbers are not prime, and doubling n makes a test take roughly four times
+as long. To stop a test, press Ctrl+C; running the same command again carries on from where it
+stopped.
+
+### Two kinds of test
+
+| Test | Command | What it tells you |
+|---|---|---|
+| LLR | `./kite-prst "3*2^234760-1"` | Proves the number prime, or shows it is not |
+| Fermat | `./kite-prst "3*2^234760-1" -fermat a 3` | Shows the number is not prime, or is a "probable prime", which is then confirmed with LLR |
+
+Large searches run Fermat first, because it can produce a small certificate that lets someone else
+check the result without repeating the whole test. If you find a new prime, confirm it with a second
+program such as PRST before you announce it.
+
+## What it can and can't do
+
+- It tests k·2^n − 1 with k odd and below 2^30 (about a billion). It does not test
+  k·2^n + 1 or other forms.
+- It checks its own work as it goes. Fermat tests use Gerbicz checks, which catch hardware errors,
+  go back to the last good point and carry on. LLR tests that say "not prime" are confirmed by a
+  second run.
+- It does not choose numbers for you or remove those with small factors first ("sieving"). For
+  organised searching, use primecrunch or a sieving program.
+
+## How fast is it?
+
+**Macs**, compared with PRST 14.0, which runs on Apple Silicon through Rosetta. M4 Pro, one test on
+every core, October 2026:
+
+| Test | PRST | kite | |
+|---|--:|--:|--:|
+| Fermat, 9357·2^650001 − 1 | 345 an hour | 410 an hour | 1.19× |
+| LLR, 4299·2^522773 − 1 (a prime) | 237 an hour | 655 an hour | 2.76× |
+
+For Fermat tests at larger sizes (n from 2.3 to 5.5 million) the two are close: kite measured between
+0.94× and 1.13× PRST's speed. The LLR gain is for primes; kite runs a second test to confirm a number
+is not prime, which PRST does not need.
+
+**NVIDIA cards**, approximate Fermat tests an hour, worked out from squaring rates measured in
+December 2026:
+
+| n | Digits | RTX 5070 | RTX 4090 | RTX 5090 |
+|---|--:|--:|--:|--:|
+| 1,000,000 | 301,000 | 660 | 960 | 1,010 |
+| 5,500,000 | 1,660,000 | 22 | 42 | 52 |
+| 12,000,000 | 3,610,000 | 2.7 | 5.8 | 8.3 |
+
+These need several tests running on the card at once, which the primecrunch client arranges.
+
+To compare kite with PRST on your own Mac (20 to 40 minutes, needs Rosetta):
 
 ```sh
 curl -fsSLO https://github.com/primecrunch/kite/releases/latest/download/kite-bench.sh
 sh kite-bench.sh
 ```
 
-| Machine | Test | 1 test: PRST / kite | All cores: PRST / kite | kite vs PRST |
-|---|---|---|---|---|
-| M4 Pro (10P+4E), quiet, 2026-10-16 | Fermat 9357·2^650001−1 | 91.3 s / 73.1 s | 345/h / 410/h (14 tests) | 1.25× alone, 1.19× all cores |
-| | LLR 4299·2^522773−1 | 131.6 s / 47.9 s | 237/h / 655/h (14 tests) | 2.75× alone, 2.76× all cores |
+All the measurements and how they were made: [docs/performance.md](docs/performance.md).
 
-That table is at n ≈ 650K. At primecrunch's current sizes, with every core busy (one test per
-core, as primecrunch runs), `tools/load-bench.sh` gives kite against PRST in tests per hour
-(0.1.10, 2026-10-18; `docs/results/load-bench-2026-10-18-*-0.1.10*.md`):
+## Use kite in your own project
 
-| Test | kite FFT / PRST FFT | M4 (4P + 6E), 10 tests | M4 Pro (10P + 4E), 14 tests |
-|---|---|--:|--:|
-| 1021·2^2300003−1 | 160K / 160K | 1.02× | 1.13× |
-| 6073·2^2290815−1 | 175K / 192K | 1.06× | 1.10× |
-| 2009·2^3322280−1 | 240K / 240K | 0.99× | 1.01× |
-| 6767·2^3322174−1 | 256K / 256K | 0.96× | 0.99× |
-| 999·2^4000000−1 | 270K / 288K (0.1.12) | 1.02× | 1.03× (288K) |
-| 6119·2^4838048−1 | 384K / 384K | 0.97× | 1.00× |
-| 4813·2^5500155−1 | 400K / 400K (0.1.12) | 0.98× | 0.94× (432K) |
+kite is MIT licensed, so you can include it in your own software, commercial or not, as long as you
+keep the licence notice. If you use it somewhere, or something stops you using it, please
+[open an issue](https://github.com/primecrunch/kite/issues).
 
-The M4 Pro column is ABBA (kite, PRST, PRST, kite), since its clocks fall ~30% over minutes of
-full load. With 0.1.8 the same rows were 0.65–0.93×: the normaliser's 6 MB table did not fit the
-cache with a test on every core (`docs/large-fft-plan.md`). PRST is ahead where gwnum runs a
-shorter FFT: it runs ~0.3 bits per word closer to the round-off limit, not with a more accurate
-transform (journal, 2026-10-18). Since 0.1.12 kite does the same: a squaring over 0.40 is redone
-carefully at the same length, so Fermat lengths sit up to 0.15 bits per word past the fit
-(`kite_edge_bpw`), and the two rows marked 0.1.12 moved to 270K and 400K (M4 column, ABBA).
-
-PRST 14.0.1888 runs under Rosetta. On LLR kite does half the work for a prime: PRST computes
-the Lucas U and V sequences together so that a Gerbicz–Li check can verify them, kite computes
-V alone and confirms a composite result with a second run (see `docs/prst-compat.md`).
-
-## Reference benchmark
+**As a program.** `kite-prst` takes the same arguments as PRST for Fermat tests, LLR tests and
+proofs of k·2^n − 1, and prints results in the same format, so software that already runs PRST can
+often run kite instead:
 
 ```sh
-tools/bench.sh
-# 9001*2^662695-1  ok  74.6s  reference 195s (primecrunch fermat job on wolf (darwin/arm64))  speedup 2.61x
+./kite-prst "9001*2^2000003-1" -d -fermat a 3 -proof save 512    # test, saving proof points
+./kite-prst "9001*2^2000003-1" -d -fermat a 3 -proof build 512   # build the certificate
+./kite-prst "9001*2^2000003-1" -d -proof cert prst_<fingerprint>.cert   # check it
 ```
 
-`tests/benchmarks.csv` lists numbers with known residues and reference times. The script runs
-the full Gerbicz-checked test, checks the residue, and reports the speedup.
+- kite and PRST verify each other's certificates.
+- Checkpoints and `result.txt` are written to the current directory. An interrupted test (SIGTERM)
+  resumes when you run the same command again.
+- `-t T` uses T processor threads. `-gpu-info` lists GPUs, and `-gpu-tests K N` says how many tests of
+  that size to run on the GPU at once.
+- Anything kite does not support is handed to PRST, if you put `prst` next to `kite-prst` or set
+  `KITE_PRST` to its path.
 
-### Speed history
+The arguments, output and file formats are in [docs/prst-compat.md](docs/prst-compat.md).
 
-9001·2^662695−1, full Gerbicz-checked Fermat test on a quiet M4 Pro. µs/squaring is the full
-test time divided by n. Throughput is complete concurrent single-thread tests, timed end to end:
-10 on the P-cores, and 14 on all cores (P + E; "—" where it was not measured). Each row adds
-one improvement; details are in `journal.md`. Each figure is one round of tests (~2 minutes)
-started on a cool machine. The machine is a 16" MacBook Pro: under sustained load its clocks drop
-~10% as thermal pressure rises, and 14 tests sustain ~372 tests/h at `3631fc5` (25-minute run,
-2026-10-12). The first 14-test measurement at `3631fc5` read 408 tests/h with `duetexpertd`
-holding a core; the quiet rerun gave 423.
+**As a C library.** Build from source, include [`include/kite.h`](include/kite.h) and link
+`build/libkite.a`:
 
-| Version | Commit | FFT | One core | µs/squaring | 10-test throughput | 14-test throughput |
-|---|---|---|---|---|---|---|
-| prst (gwnum via Rosetta 2), for reference | — | 49152 | 90.2 s | 136 | 283–307 tests/h | 329 tests/h |
-| First NEON build | `10b8039` | 51200 | 91.6 s | 138 | 298 tests/h | 321 tests/h |
-| Exact fixed-point IBDWT weights (shorter FFT) | `9dca186` | 49152 | 85.7 s | 129 | 295–313 tests/h | — |
-| Row transpose fused into the row FFT | `3780a4b` | 49152 | 80.3 s | 121 | 336–340 tests/h | — |
-| In-place normaliser, tangent DIT twiddles, tuned stage order | `3631fc5` | 49152 | 74.6 s | 113 | 371 tests/h | 423 tests/h |
+```c
+#include <inttypes.h>
+#include <stdio.h>
+#include "kite.h"
 
-GPU prototype (`gpu/`, on hold): `gpu/gpu_prp.m` runs complete Gerbicz-checked tests on the GPU,
-173 tests/hour alone for 9001·2^662695−1 with 64 in flight. On this MacBook Pro, running it
-alongside the CPU tests loses throughput: within a minute macOS caps the P-cores at 1800 MHz and
-~5 W to give the GPU its power, and the combination sustains ~244 tests/hour against ~372 for the
-CPU alone. The +22% from 30 s squaring-rate samples measured the first minute, before the cap.
-On a desktop it pays: an M4 Mac (4P + 6E, 10-core GPU) holds ~27 W for the package, and for
-25 minutes 9 CPU tests + the GPU gave 183 + 70 = 253 tests/hour against 224 for 10 CPU tests
-alone (+13%), P-cores 3460 → ~2920 MHz, thermal pressure Nominal throughout; 10 CPU tests + the
-GPU gave 179 + 67 = 246. The prototype has one length (32768), so production sizes are untested.
-
-## Verified residues from primecrunch
+int main(void) {
+    kite_prp_opts o = {0};  // defaults: one thread, fastest CPU code for this machine
+    kite_prp_result r;
+    if (kite_prp(9357, 50001, 3, &o, &r) != 0) return 1;
+    printf("%s, RES64 %016" PRIX64 "\n", r.is_prp ? "probable prime" : "composite", r.res64);
+    return 0;
+}
+```
 
 ```sh
-tools/primecrunch_fetch.py 9357:369717                       # print k,n,res64,source
+cc demo.c -Iinclude build/libkite.a -o demo && ./demo
+# composite, RES64 29C9896F3837426D
+```
+
+`kite_llr` runs the LLR test. The header also has the lower-level calls for modular squaring and
+multiplication (`kite_ctx_new`, `kite_square_n`, `kite_mul`, `kite_get_limbs`), for other algorithms
+modulo k·2^n − 1.
+
+## Build from source
+
+On an Apple Silicon Mac you need the Xcode command line tools, Python 3 and CMake 3.20 or later:
+
+```sh
+xcode-select --install
+brew install cmake gmp        # gmp is for the tests
+git clone https://github.com/primecrunch/kite.git
+cd kite
+cmake -S . -B build && cmake --build build -j
+(cd build && ctest -LE long --output-on-failure)
+```
+
+On Linux the same `cmake` commands include GPU support if the CUDA toolkit is installed. The release
+binaries are made by `tools/build-linux-cuda.sh` (needs Docker) and `tools/build-windows-cuda.ps1`.
+Without CUDA, a Linux or Windows build has only slow, portable code meant for checking results.
+
+### The `kite` tool
+
+The Mac download and source builds also include `kite`, for benchmarking and development:
+
+```sh
+build/kite prp "9357*2^369717-1" --expect F5FDA01218F20439   # Fermat test, compare the residue
+build/kite llr "3*2^234760-1"                                # LLR test
+build/kite prp 69 24612729 --threads 8 --ckpt 69.ckpt        # record-size test, resumable
+build/kite time 9357 369717                                  # microseconds per squaring
+build/kite throughput 9357 369717 --configs 10x1,5x2,2x5     # tests x threads
+build/kite tune 8192 196608 --out ~/.kite/fft_times.txt      # measure FFT lengths on this machine
+```
+
+Options: `--threads T`, `--backend neon|cuda|c2p|ref`, `--fft L` (force a length), `--order 0..3`
+(FFT stage order), `--base B`, `--ckpt FILE`, `--ckpt-secs S`, `--block B` (Gerbicz block) and
+`--fault ITER` (inject an error to exercise the Gerbicz check). With `--expect`, the exit status says
+whether the residue matched.
+
+`tools/primecrunch_fetch.py 9357:369717` fetches known residues from primecrunch's public API to
+test against, and `tests/run_known.sh` runs a file of them:
+
+```sh
 tools/primecrunch_fetch.py --k 9357 --n-from 369500 --n-to 369699 --append tests/known_residues.csv
 tests/run_known.sh build/kite tests/known_residues.csv 1000000
 ```
 
-The fetcher uses the public `GET /v2/k/{k}/n/{n}` on `https://api.primecrunch.com` and uses
-completed `fermat` jobs only. The `servers` entry in the primecrunch OpenAPI spec
-(`https://primecrunch.com`) serves the web app, not the API.
+For a Fermat test RES64 is the low 64 bits of 3^(N−1) mod N in upper-case hex, so a probable prime
+has RES64 `0000000000000001`.
 
-## Library API (`include/kite.h`)
+## Learn more
 
-```c
-kite_prp_opts o = {0};               // o.fft.threads, o.checkpoint, o.progress, ...
-kite_prp_result r;
-if (kite_prp(9357, 369717, 3, &o, &r) == 0)
-    printf("%016llX %s\n", r.res64, r.is_prp ? "PRP" : "composite");
-```
-
-Lower level: `kite_ctx_new(k, n, -1, &opts)`, `kite_num_new`, `kite_set_u64` / `kite_set_limbs`,
-`kite_square`, `kite_square_n`, `kite_mul`, `kite_mul_small`, `kite_get_limbs`, `kite_res64`,
-`kite_max_roundoff`.
-
-## How it works
-
-**Arithmetic.** A weighted FFT (generalised IBDWT, Percival 2003). k is folded into the
-irrational base: with T = n + log2 k, word j starts at bit s_j = ⌈jT/L⌉ and has weight
-2^(s_j − jT/L) ∈ [1, 2). The weighted cyclic convolution then yields integers plus wrapped parts
-divided by k, so outputs are multiplied by k before rounding. Numbers are therefore stored as
-x/k ≡ x·2^n (mod N) internally. The carry out above 2^n is "folded": H·2^n with H = qk + r
-becomes q + r·2^n. The cost of k is about 0.5·log2 k bits per FFT word, as with gwnum.
-
-**FFT.** A real length-L convolution via a complex FFT of H = L/2 points, four-step H = R×C:
-- **Pass 1** works on groups of 8 columns. It runs the inverse column FFT, normalisation
-  (unweight, round, carry, reweight), then the forward column FFT. The four-step twiddle is fused
-  into the outer stages.
-- **Pass 2** processes row pairs (p, p′) with k_r′ = −k_r, transposed so both rows sit in the
-  two NEON lanes. It runs the row FFT, the real-split squaring (partners are lane-swapped
-  mirror elements) and the inverse row FFT.
-
-Stages are radix 2/3/4/5/7/8, so lengths are 2^a·3^b·5^c·7^d·64.
-
-**Kernels** (`gen/gen_kernels.py` → `build/asm/*.S`):
-- DIF/DIT stage kernels per radix, with by-element twiddle FMAs and four-step-twiddle variants.
-  DIT stages of radix 2/3/4/8 use a tangent form, w = c(1 + iτ): two FMAs per twiddle, with
-  c folded into the butterfly's own FMAs (`KITE_NO_TAN=1` selects the plain complex multiply).
-- Normalisers work each digit in place from a {osc, 1/base, base·w} record, with several carry
-  chains in flight to hide FP latency. A row pair's record depends on its rows only through the
-  per-row weights A and IA and the rows' e/big-digit masks, and the masks take at most 34
-  distinct pairs at FFT 32K–432K (digit sizes follow ⌈jT/L⌉, so a 16-digit window has few
-  shapes). So the default (`gen_norm_pat`) keeps one record per distinct mask pair (~26 KB), an
-  index per row pair, and multiplies by IA and A as it goes: bit for bit the full table's
-  digits (`KITE_NTAB=on`, 48 bytes per element), which with a test on every core cost up to 24%
-  in cache misses at 256K.
-- Row transposes and the real-split kernel.
-
-At 4.49 GHz all of them run at about 4 FP instructions per cycle in isolation, the limit of the
-4 NEON pipes. In the full squaring the passes that load from L2 run lower; `KITE_PROF=1` prints a
-per-phase time split, and `tools/count_ops.py build/asm` counts each kernel's instructions.
-
-**FFT length** comes from a fitted round-off model: safe bits per word = 21.44 −
-0.305·(log2 L − 12) − 0.50·log2 k − 0.2 (`kite_safe_bpw`), the fit being "max error ≤ 0.25 over a
-few hundred squarings". Among the safe lengths up to 30% longer, the fastest measured one is
-taken, keeping 0.25 bits per word of room when any length in range has it (at the edge of the
-model the max error reaches ~0.3 within a few thousand squarings). Times come from
-`~/.kite/fft_times.txt` (or `$KITE_FFT_TIMES`), else from the built-in table
-(`src/fft_times_default.h`: `tune/fft_times_m4pro.txt` below 96K and `tune/fft_times_m4.txt` to
-640K, regenerated by `tools/gen_fft_times.sh`). Each line is "L us order": `kite tune` times the
-four stage orders (column and row radices in the default order or ascending) and records the
-fastest, since which is faster depends on the length; order 3 wins at most lengths from 256K.
-
-**Error checking** (`src/prp.c`):
-- A Gerbicz check every B·M squarings (B ≈ √n, M ≈ B/4), with rollback to the last verified
-  state.
-- Round-off is sampled every 4th squaring; above 0.40 the test restarts from the verified state
-  with a ≥4% longer FFT.
-- Checkpoints are written atomically, with a checksum.
-- The final < B squarings are computed twice and compared.
-
-**Threading.** A fork-join pool (QoS user-interactive, time-bounded spin then sleep). Pass 2
-splits row pairs across threads. Pass 1 splits column groups; each thread defers its first group
-and fixes it up with the previous range's carries.
-
-## Measured (M4 Pro, 10P+4E, quiet machine)
-
-| number | FFT | config | time/squaring | per test |
-|---|---|---|---|---|
-| 9357·2^369717−1 | 26880 | 1 thread | 64.3 µs | 24 s |
-| 9001·2^662695−1 | 49152 | 1 thread | 113 µs | 74.6 s |
-| 9001·2^662695−1 | 49152 | 10 tests × 1 thread | — | 371 tests/hour (97 s each) |
-| 9001·2^662695−1 | 49152 | 14 tests × 1 thread (P+E), first round | — | 423 tests/hour (119 s each) |
-| 9001·2^662695−1 | 49152 | 14 tests × 1 thread (P+E), sustained 25 min | — | ~372 tests/hour (~135 s each) |
-| 9001·2^662695−1 | 49152 CPU, 32768 NTT on GPU | 13 tests × 1 thread + GPU prototype, sustained | — | ~244 tests/hour (85 CPU + 159 GPU) |
-| 9001·2^662695−1 | 32768 NTT on GPU | GPU prototype alone, 64 numbers in flight | 30.6 µs | 173 tests/hour |
-| 9357·2^369717−1 | 26880 | 10 tests × 1 thread | 74 µs each | 1314 tests/hour |
-| 9357·2^369717−1 | 26880 | 14 tests × 1 thread (P+E) | 97 µs each | 1405 tests/hour |
-| 69·2^24612729−1 | 1638400 | 1 thread | 6.5 ms | 45 h |
-| 69·2^24612729−1 | 1638400 | 10 threads | 0.77 ms | 5.3 h |
-
-The 9001·2^662695−1 throughput rows are complete tests with checked residues (2026-10-12). The
-GPU path (`gpu/`) is a prototype on hold: a complete squaring mod k·2^n−1 (4-prime integer NTT,
-Garner CRT, Montgomery reduction with R = 2^n) with Gerbicz checks and checkpoints, at one
-transform length (32768).
-
-## Measured at production sizes (0.1.10)
-
-M4 (4P + 6E), one core, `kite time --iters 3000` (2026-10-18): 6767·2^3322174−1 at 256K 0.689 ms
-per squaring (stage order 3; order 0 0.719), 2009·2^3322280−1 at 240K 0.665 ms, 4813·2^5500155−1
-at 432K 1.267 ms. Phase split at 256K, µs per squaring, 1 → 10 tests: p1 inverse 133 → 302,
-normalise 113 (pattern records; 190 compressed, 102 full table), p1 forward 124 → 231, p2 rows
-in 42 → 112, p2 stages 110 + 94 → 205 + 196, split 71 → 117. The FP-bound phases slow 1.64× with
-every core busy (clocks and E-cores); the rest is memory.
-
-Every core busy, tests per hour (`tools/load-bench.sh`): M4 at 2009·2^3322280−1 8.3 (PRST
-8.4), 6767·2^3322174−1 7.8 (8.2); M4 Pro, sustained, 12.5 (12.4) and 11.1 (11.2).
-
-At n ≈ 370K, splitting a test across threads loses throughput (5×2 gives 892 tests/hour, 1×10
-gives 510), so run one test per core. For record sizes, run one test across all P-cores.
-`kite throughput` measures the best split for a given size.
-
-## SME (M4) — measured, not used by default
-
-`--backend sme` runs the pass-1 radix-8 column stages on the SME unit. Each stage becomes 8×8
-complex matrix products (FP64 FMOPA), with the twiddles folded into per-j matrices
-(`kite_sme_r8`). It is correct (GMP and primecrunch tests pass), but it is slower end to end:
-
-- The FMOPA rate is 492 GFLOPS from one core. A radix-8 stage needs 32 outer products per
-  8-point × 8-lane item, which gives 0.85 cycles/point against 1.3 for NEON in isolation.
-- The SME unit works from L2. Handing a group between NEON (normalisation) and SME (FFT) costs
-  about 400 ns per 8 KB group each way, about 28 cycles per cache line. Normalising in
-  streaming mode is not an option because streaming-SVE vector arithmetic runs at about 15
-  GFLOPS.
-- Result: 96 µs per squaring against 72 µs for NEON at FFT 28672 (35.6 s against 26.7 s for
-  9357·2^369717−1). The unit is also shared by the 5 cores of a cluster, so throughput mode
-  cannot gain from it either.
-
-The probes are in `tools/sme_probe.*`, plus `kbench 4.49 sme` and `kbench 4.49 handoff`.
-
-## Layout
-
-```
-include/kite.h       public API
-src/ctx.c             layout, weights, carries/fold, FFT length choice, conversions
-src/neon.c            NEON backend (two-pass, threads); `sme` variant of it
-src/prp.c             Fermat PRP driver: Gerbicz, round-off fallback, checkpoints
-src/threads.c         fork-join pool
-src/fast2p.c          same algorithm in portable C (independent cross-check)
-src/ref_fft.c         scalar reference backend (oracle, tiny sizes)
-gen/gen_kernels.py    assembly generator
-tools/                kite, gmp_ref, xcheck, kbench, sweep_err, fit_bpw.py, sme_probe
-tests/                GMP comparisons, stage-kernel tests, known residues
-```
+- [How it works](docs/how-it-works.md): the arithmetic, FFT, error checking and source layout
+- [Performance](docs/performance.md): measurements and speed history
+- [PRST compatibility](docs/prst-compat.md): arguments, output and proof files
+- [CUDA workflow](docs/cuda-workflow.md): how GPU changes are tested and measured
+- [primecrunch forum](https://primecrunch.com/forum): questions and discussion
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). PRST, which `kite-prst` falls back to and interoperates with, is a
-separate project by Pavel Atnashev with its own terms.
+MIT, see [LICENSE](LICENSE). [PRST](https://github.com/patnashev/prst) is a separate project by Pavel
+Atnashev with its own terms. kite's proof code reimplements PRST's proof construction and file format
+so that the two work together.

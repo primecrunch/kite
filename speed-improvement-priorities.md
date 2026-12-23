@@ -5,7 +5,7 @@ deliberately wrong build that skips the work), and is dropped if the bound is un
 it is nearly free. Measure on a quiet machine (`tools/quiet.sh check`, which also waits for
 thermal pressure 0), under `caffeinate -i`. Short runs read ~12% above what this MacBook Pro
 sustains, so compare like with like. Results go in `journal.md`; landed gains go in
-the README speed history table.
+the speed history table in docs/performance.md.
 
 Reference point: 9001·2^662695−1, FFT 49152, 113 µs per squaring, 74.6 s per test.
 Time split per squaring: pass-1 inverse stages 18%, normaliser 17%, pass-1 forward stages 16%,

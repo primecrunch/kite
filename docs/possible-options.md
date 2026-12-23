@@ -116,7 +116,7 @@ the production gain is a fraction of the bench figure; the bench should mix two 
   (`kite_pool_run`). On a P plus E pair the P thread finishes and spins at the barrier every pass;
   an E core does well under half a P core's squarings (`docs/results/scaling-pe-2026-10-19.md`).
 - Measured but never explained: 5×2 at 256K on the M4 gets 5.9 tests per hour against 7.7 for
-  10×1 (journal, 2026-10-18 11:30); 892 against 1314 at 370K on wolf (README). How much of that
+  10×1 (journal, 2026-10-18 11:30); 892 against 1314 at 370K on wolf (docs/performance.md). How much of that
   is barrier wait and how much cross-cluster traffic is unknown.
 - At 400K four tests' data plus tables (3.2 MB + ~0.6 MB each) nearly fill a 16 MB P-cluster L2.
   As n passes 6M (FFT ≥ 512K, 4 MB of data per test) fewer, wider tests become the way to keep

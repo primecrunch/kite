@@ -76,7 +76,7 @@ runs with all cores busy at a production size. A one-core figure is recorded but
   Keep the current small-n rows for the speed history.
 - Have `kite time` print the bytes each squaring streams (from the array sizes above), so the
   footprint shows next to every timing.
-- Add a row to the README's "kite vs PRST" table at n ≈ 3.3M on both machines. The current table
+- Add a row to the "kite vs PRST" table in docs/performance.md at n ≈ 3.3M on both machines. The current table
   is valid only at small n.
 
 Exit: baseline tables for eagle and wolf at 128K, 256K and 384K, for both engines.
