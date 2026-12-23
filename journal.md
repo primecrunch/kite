@@ -2837,7 +2837,8 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
   building. Measurements moved to docs/performance.md and the design to docs/how-it-works.md, text unchanged.
 - The Mac steps were run with the 0.1.43 release, including the quarantine flag a browser download gets: the
   binaries are ad-hoc signed and not notarised, so Gatekeeper rejects them without the xattr line. The
-  Windows and Linux steps were not run on those systems.
+  Linux steps were run on orca (RTX 5070, 0.1.43, crunch using the GPU at the time): 3·2^234760 − 1 prime
+  in 11.2 s, and 3·2^50000 − 1 gives the Mac's RES64. The Windows steps have not been run.
 - Found on the way: `kite prp "5*2^50000+1"` tests 5·2^50000 − 1 without an error, as parse_number's sscanf
   did not check what followed the exponent. kite-prst checks it and was not affected. Fixed: kite now
   says the number is not of the form K*2^N-1 and exits 2 (ctest `kite_rejects_plus_one`).
