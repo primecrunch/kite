@@ -43,7 +43,11 @@ static kite_backend parse_backend(const char *s) {
 static int parse_number(int argc, char **argv, int i, uint64_t *k, uint64_t *n) {
     if (i < argc && strchr(argv[i], '*')) {
         unsigned long long kk, nn;
-        if (sscanf(argv[i], "%llu*2^%llu-1", &kk, &nn) != 2) return 0;
+        int used = 0;  // stays 0 unless the "-1" matched too
+        if (sscanf(argv[i], "%llu*2^%llu-1%n", &kk, &nn, &used) != 2 || !used || argv[i][used]) {
+            fprintf(stderr, "%s is not of the form K*2^N-1\n", argv[i]);
+            return 0;
+        }
         *k = kk;
         *n = nn;
         return 1;
