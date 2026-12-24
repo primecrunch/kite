@@ -2842,3 +2842,13 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Found on the way: `kite prp "5*2^50000+1"` tests 5·2^50000 − 1 without an error, as parse_number's sscanf
   did not check what followed the exponent. kite-prst checks it and was not affected. Fixed: kite now
   says the number is not of the form K*2^N-1 and exits 2 (ctest `kite_rejects_plus_one`).
+
+## 2026-12-24 20:43 UTC: 5·2^17 checked on the 5070, the shape rule stands
+- primecrunch's k = 1005 work crossed from 2^19 to 5·2^17 at n = 5,504,920, and the best rate fell 25%. Looked for a
+  better shape there, as 9.2 had not measured this one. 0.1.43 release, `-gpu-tests` at n = 5,505,534, graphs off,
+  fresh caches, crunch stopped, each run twice in mirrored order; best rate in squarings a second (2 or 3 at once):
+  G0 = 11 (the rule) 24.3k and 23.7k, G0 = 12 23.9k and 23.7k, G0 = 10 22.6k and 22.5k. In a second set: the rule
+  23.8k and 24.0k (the latter at n = 5,504,990), KITE_CUDA_FUSE=0 22.5k and 22.4k, Goldilocks (2^19) 23.9k and 23.7k.
+  2^19 on two primes at n = 5,504,700: 32.2k and 32.1k.
+- The length alone (25% more points) predicts about 25.7k, so 5·2^17 runs 7% under that. None of the existing
+  settings recovers it. No code change.
