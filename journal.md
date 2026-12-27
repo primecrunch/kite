@@ -2921,3 +2921,11 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - The prototype's two-prime path is 4 to 5% slower than 0.1.46, not yet explained; it must be level before any release.
   Also open: k above 2^23, choosing two or three primes by timing, and a faster carry.
 - Dropped on the way: a radix-7 stage, which would shorten the transform for only 18% of that range, 2.3% on average.
+
+## 2026-12-27 19:25 UTC: three primes, 18 to 31% faster where they fit
+- Second version of the prototype. Adding both halves of the fold in 128 bits before cutting digits brought the carry down to what
+  two primes' costs. RTX 5070 against 0.1.46: 1.15M +18%, 4.4M +24%, 8.6M +29%, 11M +30%, 3.2M +6%; 1.3M, 5.5M and 10M lose 5 to 8%,
+  so two primes stay there. kite times both per card and size. Two primes are level with 0.1.46.
+- Estimated reach: up to 57% of n from 600k to 12M. Table and checks in docs/cuda-todo.md section 10.
+- Blog angle: a third prime means half as much work again for every point, and it is still faster, because the digits
+  get so much bigger that far fewer points are needed. The counters came first: they showed the card was limited by arithmetic and power, not memory.

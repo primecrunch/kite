@@ -1587,11 +1587,12 @@ static const char *device_name(void) {
     return s ? s : "unknown";
 }
 
-// Whether three primes are worth timing against two: only where they take under 0.9 of the
-// residues. On an RTX 5070 they gained 13 to 21% at 0.75 of them and lost 10 to 12% at 0.94.
+// Whether three primes are worth timing against two: only where they take at most 0.92 of
+// the residues. On an RTX 5070 they gained 18 to 31% at 0.75 of them and 6% at 0.90, and lost 5
+// to 7% at 0.94.
 static int three_worth(const cuda_state *two, const cuda_state *three) {
     return three->tp == 3 && 3.0 * ((uint64_t)three->radix << three->logm) <
-                                 0.9 * 2.0 * ((uint64_t)two->radix << two->logm);
+                                 0.92 * 2.0 * ((uint64_t)two->radix << two->logm);
 }
 
 // The field kite_ctx_new uses for ctx's k and n: 1 two primes, 3 three, 0 Goldilocks, or -1 when it has

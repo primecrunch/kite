@@ -837,6 +837,45 @@ have half a bit a digit more room.
    all zeros), so PRPS runs the last 64 squarings another way and keeps snapshots to roll back to.
    7.5 put the most it could save here under 1.5 us on the 5070.
 
+## 10. Fewer instructions a squaring (2026-12-27)
+
+Counters on orca's 5070 (0.1.46, `nsys --gpu-metrics-devices=0`, best tests at once at n = 1.93M,
+5.5M and 10M): GPU 100% busy, 63 to 64% of issue slots used, DRAM all but idle to 5.5M (15% writes
+at 10M), and the card at its 250 W limit with the clock down from about 2,900 to 2,500 MHz. The limit is
+arithmetic and power, not memory.
+
+1. [x] **Three primes** (branch `cuda-three-primes`, `src/cuda_tp3.cuh`). With 420*2^21 + 1 as a
+   third prime a digit holds 36 or 37 bits, not 21 or 22: about 0.6 of the points, three residues
+   each. Against two primes that is 0.75, 0.90, 0.94 or 1.0 of the residues, depending on where n
+   falls among the lengths. Digits are 64-bit. `k_reduce3` adds both halves of fold 1 in 128 bits
+   and cuts the sum once, which made the carry cost what two primes' does; the first version cut
+   each half and was 5 to 10% slower overall. `cuda_init` times three primes where they take at
+   most 0.92 of the residues; `KITE_CUDA_FIELD=tp3` forces them.
+   Rented 5070s (250 W), release toolchain, `-gpu-tests`, graphs off, fresh caches, mirrored
+   order, two runs each; best rate, thousand squarings a second:
+
+   | n | residues | 0.1.46 | three primes | change |
+   | --- | --- | --- | --- | --- |
+   | 1,150,000 | 0.75 | 158.9 | 186.8 | +17.6% |
+   | 4,400,000 | 0.75 | 36.9 | 46.0 | +24.5% |
+   | 8,600,000 | 0.75 | 17.1 | 22.0 | +29.0% |
+   | 11,000,000 | 0.75 | 11.8 | 15.4 | +30.3% |
+   | 3,200,000 | 0.90 | 53.1 | 56.1 | +5.7% |
+   | 1,300,000 | 0.94 | 158.1 | 146.0 | -7.7% |
+   | 5,500,000 | 0.94 | 35.2 | 32.7 | -7.2% |
+   | 10,005,806 | 0.94 | 16.6 | 15.8 | -5.2% |
+
+   Two primes in the same build are within 0.3% of 0.1.46. (The index of the prime has its own type
+   with three, `tp_q3`: a three-way choice shared by both had cost two primes 4 to 5%.) Left to choose, kite
+   took three primes at 740k, 4.4M and 5.6M and two at 10M.
+   Checked: CUDA ctest with `KITE_CUDA_FIELD=tp3`, 6/6 (headroom_cuda is about two primes, and
+   passes as usual); RES64 equal to two primes' for k = 7 to 1073741789, n = 200,001 to 610,000,
+   radix 1, 3 and 5 forced, `KITE_CUDA_FUSE=0`, G0 = 8; known values at 600k and 1M. The first version also matched at 1,927,280.
+   **Needs:** a 4090, a 5090 and an older card, at several sizes; long tests at 4.4M and up; a
+   Windows build.
+2. [ ] **A radix-7 stage** would shorten the two-prime transform for 18% of n from 600k to 12M, 2.3%
+   on average (counted, not built). Worth recounting on top of item 1.
+
 ## Outside kite (primecrunch)
 
 These distort the GPU numbers but are fixed in primecrunch, not here.
