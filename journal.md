@@ -2901,3 +2901,10 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
   up to 1.5% against 0.1.45. Table in docs/cuda-todo.md 9.1.
 - Blog angle: one test got 14% faster and eight got 8% slower. The benchmark that matters is the one that runs what
   production runs, on hardware you don't own.
+
+## 2026-12-27 17:35 UTC: 0.1.46 released; superseded pull request runs are cancelled
+- 0.1.46 took 5 minutes from tag to release. Published Linux binary against 0.1.43 on the RTX 5070: +4% at n = 1M, +5.5%
+  at 1.93M, known residues at both.
+- Its pull request's two Mac jobs were dropped after 15 minutes without a runner. The same tests passed on Andy's Mac
+  (25/25) and it was merged on that.
+- A second push to a pull request now cancels the first one's run, which frees its Mac runners.
