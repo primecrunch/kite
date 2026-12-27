@@ -2887,3 +2887,5 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - The test workflow ran four times on the 0.1.44 code: branch push, pull request, merge to main and tag, each with two
   Mac jobs. The tag's copy was queued for the same runners as the release. Now it runs on pull requests, and on
   main only if no pull request run has passed on the same git tree. A branch without a pull request gets no CI.
+- v0.1.44 was tagged but never published: its release was cancelled while still queued for a Mac runner. 0.1.45 is the same
+  engine code, and the first release built by the new workflow.
