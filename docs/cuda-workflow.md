@@ -168,6 +168,9 @@ gh run list --limit 3                      # "Release from version tag" and the 
 gh release view v0.1.N                     # once the release workflow has finished: five assets
 ```
 
+A kernel change also needs timing on an RTX 4090 at n = 600k (`vastcrunch bench`, about $0.40 an hour) before the
+version bump: 0.1.45 passed on the 5070 and 5090 and was 8% slower there (cuda-todo 9.1).
+
 Before embedding, time the release's `kite-prst` (from `kite-0.1.N-linux-amd64-cuda.tar.gz`,
 checked against `SHA256SUMS`) against the previous release's with `-gpu-tests` as in step 5,
 at 1M and 1.93M. The embed waits until it is at least as fast. (0.1.25 skipped this; Andy's GPU
