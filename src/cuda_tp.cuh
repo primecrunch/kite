@@ -48,7 +48,24 @@ __device__ __forceinline__ uint32_t tp_sub(uint32_t a, uint32_t b, uint32_t p2) 
     return min(a - b, a - b + p2);
 }
 // The prime: an immediate where the caller passes a literal q (the top group), else a register
-__device__ __forceinline__ uint32_t tp_p(int q) { return q == 0 ? TP_P0 : q == 1 ? TP_P1 : TP_P2; }
+__device__ __forceinline__ uint32_t tp_p(int q) { return q ? TP_P1 : TP_P0; }
+// The prime's index where three are in use: a type of its own, so that two-prime kernels, whose
+// index is an int, choose between two
+struct tp_q3 {
+    int v;
+    __device__ __forceinline__ operator int() const { return v; }
+};
+__device__ __forceinline__ uint32_t tp_p(tp_q3 q) {
+    return q.v == 0 ? TP_P0 : q.v == 1 ? TP_P1 : TP_P2;
+}
+template <int NQ>
+struct tp_index {
+    typedef int type;
+};
+template <>
+struct tp_index<3> {
+    typedef tp_q3 type;
+};
 // a*w mod p in [0, 2p) for any a < 2^32, with ws = floor(w*2^32/p)
 __device__ __forceinline__ uint32_t tp_shoup(uint32_t a, uint32_t w, uint32_t ws, uint32_t p) {
     return a * w - __umulhi(a, ws) * p;
@@ -62,8 +79,8 @@ __device__ __forceinline__ uint32_t tp_mont(uint32_t a, uint32_t b, uint32_t p, 
 
 // L-point DFT (L <= 16) with root w16^(16/L): natural order in, bit-reversed out. LAZY leaves all
 // outputs but a[0] in [0, 4p), for a caller that multiplies them by tp_shoup next (any 32 bits)
-template <int L, bool LAZY = false>
-__device__ __forceinline__ void tp_dif(uint32_t *a, int q) {
+template <int L, bool LAZY = false, typename Q>
+__device__ __forceinline__ void tp_dif(uint32_t *a, Q q) {
     const uint32_t p = tp_p(q), p2 = 2 * p;
 #pragma unroll
     for (int h = L / 2; h >= 1; h >>= 1)
@@ -83,8 +100,8 @@ __device__ __forceinline__ void tp_dif(uint32_t *a, int q) {
             }
 }
 // its inverse times L: bit-reversed in, natural out
-template <int L>
-__device__ __forceinline__ void tp_dit(uint32_t *a, int q) {
+template <int L, typename Q>
+__device__ __forceinline__ void tp_dit(uint32_t *a, Q q) {
     const uint32_t p = tp_p(q), p2 = 2 * p;
 #pragma unroll
     for (int h = 1; h < L; h <<= 1)
@@ -104,16 +121,17 @@ __device__ __forceinline__ void tp_dit(uint32_t *a, int q) {
 // stage w^(S*row)*2^32 for its nhi rows. The kernels build the powers they need by Montgomery
 // products. one: the scale, times 2^32. Kept small, as every launch carries four: on an RTX 4090
 // at n = 600k, 96 bytes more a launch cost 4% of the best tests-at-once rate (cuda-todo 9.1).
-typedef struct {
+template <int NQ>
+struct tp_pow2 {
     const uint32_t *rl;
-    uint32_t k, nhi, one[3];
-} tp_pow2;
+    uint32_t k, nhi, one[NQ];
+};
 
 // Column twiddles, for thread row tt of a 2^G-point column: a[i] takes w^(col*f) with
 // f = bitrev_G(16*tt + i) = bitrev4(i)*2^(G-4) + bitrev_(G-4)(tt), so all 16 are one base power
 // times powers of w^(col*2^(G-4)). About 2.5 products a point in place of an 8-byte table read.
-template <int G>
-__device__ __forceinline__ void tp_col_roots(uint32_t *a, const tp_pow2 &T, int q, size_t col,
+template <int G, int NQ, typename Q>
+__device__ __forceinline__ void tp_col_roots(uint32_t *a, const tp_pow2<NQ> &T, Q q, size_t col,
                                              int tt) {
     const uint32_t p = tp_p(q), pn = c_tp_pn[q];
     uint32_t v = T.rl[((size_t)q << T.k) + col], c[16];
@@ -136,8 +154,8 @@ __device__ __forceinline__ void tp_col_roots(uint32_t *a, const tp_pow2 &T, int 
     }
 }
 // Radix-stage twiddles w_P^(s*j) on a[s], 0 < s < R (a[0] takes 1)
-template <int R>
-__device__ __forceinline__ void tp_radix_tw(uint32_t *a, const tp_pow2 &T, int q, size_t j) {
+template <int R, int NQ, typename Q>
+__device__ __forceinline__ void tp_radix_tw(uint32_t *a, const tp_pow2<NQ> &T, Q q, size_t j) {
     const uint32_t p = tp_p(q), pn = c_tp_pn[q];
     const uint32_t *rh = T.rl + ((size_t)3 << T.k);
     const uint32_t w = tp_mont(T.rl[((size_t)q << T.k) + (j & (((size_t)1 << T.k) - 1))],
@@ -157,11 +175,11 @@ __device__ __forceinline__ uint32_t tp_from_digit(tdig_t v, uint32_t p) {
 }
 __device__ __forceinline__ uint32_t tp_from_digit(tdig_t v, int q) { return tp_from_digit(v, tp_p(q)); }
 // The same for three primes' digits, |d| < 2^37, in [0, 2p): d + 256p = 256*h + l, h < 2^31
-__device__ __forceinline__ uint32_t tp_from_digit(int64_t d, int q) {
+__device__ __forceinline__ uint32_t tp_from_digit(int64_t d, tp_q3 q) {
     const uint32_t p = tp_p(q);
-    const uint32_t ws = q == 0   ? (uint32_t)((1ull << 40) / TP_P0)
-                        : q == 1 ? (uint32_t)((1ull << 40) / TP_P1)
-                                 : (uint32_t)((1ull << 40) / TP_P2);
+    const uint32_t ws = q.v == 0   ? (uint32_t)((1ull << 40) / TP_P0)
+                        : q.v == 1 ? (uint32_t)((1ull << 40) / TP_P1)
+                                   : (uint32_t)((1ull << 40) / TP_P2);
     const uint64_t u = (uint64_t)(d + ((int64_t)p << 8));
     return tp_r2(tp_shoup((uint32_t)(u >> 8), 256, ws, p) + ((uint32_t)u & 255), 2 * p);
 }
@@ -170,11 +188,11 @@ __device__ __forceinline__ uint32_t tp_from_digit(int64_t d, int q) {
 // its shared memory, t the thread's index among the block's threads for this slice. STAGED (a top group with the radix stage fused, see k_tp): the forward
 // transform reads its input from smt, where k_tp left the radix stage's output, and the inverse
 // leaves its output in smt for k_tp's inverse radix stage; else both use xb (and db) in global.
-template <int G, int C, bool STAGED, typename D>
+template <int G, int C, bool STAGED, typename D, int NQ, typename Q>
 __device__ __forceinline__ void tp_cols(uint32_t *smt, uint32_t *xb, const D *db,
                                         size_t base0, size_t col, size_t st, const uint2 *tf,
-                                        const uint2 *ti, const tp_pow2 &cw, const tp_pow2 &cwi,
-                                        int mode, uint32_t lim, int q, int t) {
+                                        const uint2 *ti, const tp_pow2<NQ> &cw, const tp_pow2<NQ> &cwi,
+                                        int mode, uint32_t lim, Q q, int t) {
     constexpr int N = 1 << G, REM = G % 4, RL = REM ? 1 << REM : 16;
     constexpr int NL = REM ? G / 4 : G / 4 - 1;
     constexpr bool UP = C > 1;
@@ -283,8 +301,8 @@ typedef struct {
 } tp_rdft;
 __constant__ tp_rdft c_tp_rdft[2][2];  // [radix 3, 5][fwd, inv]
 
-template <int R>
-__device__ __forceinline__ void tp_dft_odd(uint32_t *a, int inv, int q) {
+template <int R, typename Q>
+__device__ __forceinline__ void tp_dft_odd(uint32_t *a, int inv, Q q) {
     const tp_rdft &W = c_tp_rdft[R == 5][inv];
     constexpr int H = (R - 1) / 2;
     const uint32_t p = tp_p(q), p2 = 2 * p;
@@ -323,12 +341,12 @@ __device__ __forceinline__ void tp_dft_odd(uint32_t *a, int inv, int q) {
 // the radix DFTs and twiddles (k_tp_radix_fwd's arithmetic) into shared memory, one region per
 // slice, and runs each slice's columns from there. Inverse, each slice's columns end in shared
 // memory, and the inverse radix stage (k_tp_radix_inv's) writes the result.
-template <int G, int C, int R, typename D>
+template <int G, int C, int R, typename D, int NQ, typename Q>
 __device__ __forceinline__ void
     tp_body(uint32_t *smt, uint32_t *w, const D *dig, uint32_t P, const uint2 *tf,
-            const uint2 *ti, uint32_t tl, const tp_pow2 &cw, const tp_pow2 &cwi,
-            uint32_t S, int mode, uint32_t lim, const tp_pow2 &rt, const tp_pow2 &rti,
-            const int q) {
+            const uint2 *ti, uint32_t tl, const tp_pow2<NQ> &cw, const tp_pow2<NQ> &cwi,
+            uint32_t S, int mode, uint32_t lim, const tp_pow2<NQ> &rt, const tp_pow2<NQ> &rti,
+            const Q q) {
     constexpr int N = 1 << G, SHW = tp_words<C>(N * C);  // shared words per slice
     constexpr int T1 = (N / 16) * C;                      // threads per slice
     constexpr bool UP = C > 1;
@@ -382,32 +400,34 @@ __device__ __forceinline__ void
     }
 }
 
-template <int G, int C, int R, typename D>
+// D: the digits' type, int64_t with three primes
+template <int G, int C, int R, int NQ, typename D>
 __global__ void __launch_bounds__((1 << (G - 4)) * C * R)
     k_tp(uint32_t *w, const D *dig, uint32_t P, const uint2 *tf, const uint2 *ti,
-         uint32_t tl, tp_pow2 cw, tp_pow2 cwi, uint32_t S, int mode, uint32_t lim, tp_pow2 rt,
-         tp_pow2 rti) {
+         uint32_t tl, tp_pow2<NQ> cw, tp_pow2<NQ> cwi, uint32_t S, int mode, uint32_t lim,
+         tp_pow2<NQ> rt, tp_pow2<NQ> rti) {
     extern __shared__ uint32_t smt[];
+    typedef typename tp_index<NQ>::type Q;
     // The top group's computed twiddles need the prime as a constant, so it carries a copy of the code
     // for each prime. The low group runs one copy with the prime in a register: two copies cost an
     // RTX 4090 12% of its best tests-at-once rate at n = 600k (cuda-todo 9.1).
     if constexpr (C == 1)
-        tp_body<G, C, R>(smt, w, dig, P, tf, ti, tl, cw, cwi, S, mode, lim, rt, rti, blockIdx.y);
+        tp_body<G, C, R>(smt, w, dig, P, tf, ti, tl, cw, cwi, S, mode, lim, rt, rti, Q{(int)blockIdx.y});
     else if (blockIdx.y == 0)
-        tp_body<G, C, R>(smt, w, dig, P, tf, ti, tl, cw, cwi, S, mode, lim, rt, rti, 0);
-    else if (sizeof(D) == 4 || blockIdx.y == 1)
-        tp_body<G, C, R>(smt, w, dig, P, tf, ti, tl, cw, cwi, S, mode, lim, rt, rti, 1);
+        tp_body<G, C, R>(smt, w, dig, P, tf, ti, tl, cw, cwi, S, mode, lim, rt, rti, Q{0});
+    else if (NQ == 2 || blockIdx.y == 1)
+        tp_body<G, C, R>(smt, w, dig, P, tf, ti, tl, cw, cwi, S, mode, lim, rt, rti, Q{1});
     else
-        tp_body<G, C, R>(smt, w, dig, P, tf, ti, tl, cw, cwi, S, mode, lim, rt, rti, 2);
+        tp_body<G, C, R>(smt, w, dig, P, tf, ti, tl, cw, cwi, S, mode, lim, rt, rti, Q{2});
 }
 
 // radix stage, forward: R values at stride m2 -> DFT -> twiddle w_P^(t*j) (rt: powers of w_P).
 // dig as for k_tp.
-template <int R, typename D>
+template <int R, int NQ, typename D>
 __global__ void k_tp_radix_fwd(uint32_t *w, const D *dig, uint32_t P, uint32_t m2,
-                               tp_pow2 rt, uint32_t lim) {
+                               tp_pow2<NQ> rt, uint32_t lim) {
     uint32_t j = blockIdx.x * blockDim.x + threadIdx.x;
-    const int q = blockIdx.y;
+    const typename tp_index<NQ>::type q = {(int)blockIdx.y};
     if (j >= m2) return;
     uint32_t *x = w + (size_t)q * P;
     uint32_t a[R];
@@ -421,10 +441,10 @@ __global__ void k_tp_radix_fwd(uint32_t *w, const D *dig, uint32_t P, uint32_t m
 #pragma unroll
     for (int t = 0; t < R; t++) x[(size_t)t * m2 + j] = a[t];
 }
-template <int R>
-__global__ void k_tp_radix_inv(uint32_t *w, uint32_t P, uint32_t m2, tp_pow2 rti) {
+template <int R, int NQ>
+__global__ void k_tp_radix_inv(uint32_t *w, uint32_t P, uint32_t m2, tp_pow2<NQ> rti) {
     uint32_t j = blockIdx.x * blockDim.x + threadIdx.x;
-    const int q = blockIdx.y;
+    const typename tp_index<NQ>::type q = {(int)blockIdx.y};
     if (j >= m2) return;
     uint32_t *x = w + (size_t)q * P;
     uint32_t b[R];
@@ -437,9 +457,10 @@ __global__ void k_tp_radix_inv(uint32_t *w, uint32_t P, uint32_t m2, tp_pow2 rti
 }
 
 // x = x*y*2^-32 pointwise, both primes (the inverse column twiddles carry the 2^32)
+template <int NQ>
 __global__ void k_tp_pmul(uint32_t *x, const uint32_t *y, uint32_t P) {
     uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
-    const int q = blockIdx.y;
+    const typename tp_index<NQ>::type q = {(int)blockIdx.y};
     if (i >= P) return;
     size_t o = (size_t)q * P + i;
     x[o] = tp_mont(x[o], y[o], tp_p(q), c_tp_pn[q]);
