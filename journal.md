@@ -2889,3 +2889,15 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
   main only if no pull request run has passed on the same git tree. A branch without a pull request gets no CI.
 - v0.1.44 was tagged but never published: its release was cancelled while still queued for a Mac runner. 0.1.45 is the same
   engine code, and the first release built by the new workflow.
+
+## 2026-12-27 17:00 UTC: 0.1.45 was slower on the RTX 4090 at n = 600k; fixed in 0.1.46
+- Andy suggested timing more cards on vast.ai before deleting the old twiddle tables. The RTX 4060, 3080 and 2080 Ti were all
+  level or faster on 0.1.45, but a 4090 was 8% slower than 0.1.43 at n = 600k with 8 tests at once, while 14% faster
+  for one test. 0.1.45 had been embedded in primecrunch but no client release had gone out with it.
+- Built variants on the rented 4090 with one change reversed in each. The cause: every kernel carried a copy of its code for
+  each prime, and the low group, which gains nothing from it, did too. With one copy there the 4090 is 9% faster than 0.1.43.
+- The old table modes are deleted, and each kernel launch carries less data. The Linux binary goes from 28.5 to 20.7 MB.
+- 0.1.46 is faster than 0.1.43 on the 5070, 4090, 5090 and 2080 Ti at every size timed: +4 to +29%. It costs the 5070
+  up to 1.5% against 0.1.45. Table in docs/cuda-todo.md 9.1.
+- Blog angle: one test got 14% faster and eight got 8% slower. The benchmark that matters is the one that runs what
+  production runs, on hardware you don't own.

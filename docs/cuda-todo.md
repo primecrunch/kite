@@ -714,7 +714,7 @@ have half a bit a digit more room.
    **Needs:** 5070.
    Shipped in kite 0.1.45 (2026-12-27). `tp_col_roots` and `tp_radix_tw`
    build the twiddles by Montgomery products from one 32-bit root a column (and one a row for the
-   radix stage); `KITE_CUDA_TWFULL=1` and `0` still give the full and factored tables. It needs the
+   radix stage). It needs the
    prime as a compile-time constant (`tp_p`, one branch on `blockIdx.y` a kernel): with the prime
    read at run time, computed twiddles were 10% (1.93M) and 16% (5.5M) slower than main. With full
    tables, constant primes were slower than main for one test at 1.93M and 5.5M, so neither half
@@ -754,8 +754,37 @@ have half a bit a digit more room.
    3C-714 reports PRPS 3.0 36.5%, 42.4% and 17.8% faster than kite on a 5090 at the middle three, on
    whole tests with proofs (forum thread 140, comment 933). If that carries over, about 19%, 23% and
    8% remain; not measured here.
-   **Needs:** a small-L2 card, if one can be had. The full and factored tables, and the sharing of
-   them (7.1), can now be deleted.
+   **0.1.46: one copy of the low group, tables removed.** 0.1.45 on four more rented cards the same
+   day was faster than 0.1.43 everywhere but on the RTX 4090 at n = 600k, 8% slower at 8 tests at
+   once, though 14% faster for one. It was not embedded in a client release. Ablations there (0.1.43
+   341k, 0.1.45 315k): each arithmetic change helped (without `min()` 295k, without LAZY 309k, primes
+   at run time 288k); 96 bytes less in each launch's `tp_pow2`s 327k, and moving the radix-3 and 5
+   constants out of the launch as well gained no more; constant primes in the top group only, with
+   the low group one copy of its code, 369k. The likely cause is instruction cache with many tests at
+   once, not measured. `KITE_CUDA_TWFULL`, `KITE_CUDA_SHARETW` and both table modes are gone:
+   0.1.45's computed twiddles beat full tables or tied, and beat factored ones, but for the 3080 at
+   5.5M (factored 21.2k, computed 20.6k). The Linux binary is 20.7 MB (0.1.45 28.5, 0.1.43 19.9).
+   Best rate against 0.1.43, `-gpu-tests`, fresh caches, mirrored order, two runs each:
+
+   | card | n | 0.1.45 | 0.1.46 |
+   | --- | --- | --- | --- |
+   | RTX 5070 | 600k | +11.4% | +10.3% |
+   | RTX 5070 | 1M | +5.7% | +4.1% |
+   | RTX 5070 | 1,927,265 | +6.7% | +5.4% |
+   | RTX 5070 | 5.5M | +9.8% | +9.4% |
+   | RTX 4090 | 600k | -8% | +9% |
+   | RTX 4090 | 1,927,265 | +9% | +9% |
+   | RTX 4090 | 5.5M | +11% | +10% |
+   | RTX 2080 Ti | 600k | +0.1% | +8.9% |
+   | RTX 2080 Ti | 1,927,265 | +24.4% | +28.6% |
+   | RTX 2080 Ti | 5.5M | +9.4% | +14.0% |
+   | RTX 5090 | 600k | +9.5% | +13.8% |
+   | RTX 5090 | 1,927,265 | +11.5% | +9.5% |
+   | RTX 5090 | 5.5M | +15% | +14% |
+   | RTX 4060 | 600k, 1.93M, 5.5M | +14.7%, +11.8%, +16.3% | not run |
+   | RTX 3080 | 600k, 1.93M, 5.5M | +5.8%, +12.7%, +4.1% | not run |
+
+   A new kernel change should be timed on a 4090 at n = 600k as well as the 5070 before it ships.
 2. [ ] **Pick the transform shape by timing it on the card.** PRPS times its candidate
    `(tile_log, outer radix)` per GPU and caches the winner for 24 h (`.gprps_tuning_cache`).
    kite fixes the shape by rule: G0 = 11, or 12 from logm 20 and at 3 or 5 times 2^18 (`setup` in cuda.cu), and the smallest
