@@ -700,7 +700,7 @@ and kept as one kernel), primes chosen for a cheap CRT (PRPS's pair has inv(p0) 
 kite chose CRT range in 7.9). PRPS's digits are unsigned, so kite's balanced digits already
 have half a bit a digit more room.
 
-1. [ ] **Column twiddles from one root per column.** kite's top group reads each element's
+1. [x] **Column twiddles from one root per column.** kite's top group reads each element's
    column twiddle from a full table (8 bytes a point and prime) or builds it from two factored
    tables (two Shoup products). PRPS (`apply_top_col_tw_1root`) loads one 32-bit root w for the
    column and builds the 16 powers a thread needs in registers: w², w⁴, w⁸, w¹⁶ by squaring, a
@@ -712,6 +712,50 @@ have half a bit a digit more room.
    the best count. Radix twiddles in PRPS are factored by row and column (`rad_row[row] ×
    rad_col[col]`, then w², w³, w⁴ by products), the same trade.
    **Needs:** 5070.
+   Shipped in kite 0.1.44 (2026-12-27). `tp_col_roots` and `tp_radix_tw`
+   build the twiddles by Montgomery products from one 32-bit root a column (and one a row for the
+   radix stage); `KITE_CUDA_TWFULL=1` and `0` still give the full and factored tables. It needs the
+   prime as a compile-time constant (`tp_p`, one branch on `blockIdx.y` a kernel): with the prime
+   read at run time, computed twiddles were 10% (1.93M) and 16% (5.5M) slower than main. With full
+   tables, constant primes were slower than main for one test at 1.93M and 5.5M, so neither half
+   works alone. Conditional subtractions by `min()` add about 2% (1.93M +2.6%, 5.5M +2.5%). The last
+   butterfly of a level that a Shoup product follows skips its reduction (`tp_dif`'s LAZY): 0.1 to
+   0.3 us a squaring for one test at 1.93M and up.
+   RTX 5070, release toolchain (CUDA 13.0, sm_120) against the 0.1.43 release, `-gpu-tests`, fresh
+   caches, graphs off, ABBA, squarings a second (each the mean of two, which agree within 0.7%):
+
+   | n | one test | at kite's count |
+   | --- | --- | --- |
+   | 600,000 | 59.8k to 72.4k (+21%) | 253.1k to 282.9k (8, +11.8%) |
+   | 1,000,000 | 52.6k to 64.4k (+22%) | 180.9k to 190.8k (7, +5.5%) |
+   | 1,927,265 | 41.1k to 46.7k (+14%) | 83.2k to 89.0k (4, +7.0%) |
+   | 5,500,000 | 22.8k to 25.6k (+12%) | 31.7k to 34.7k (2, +9.5%) |
+
+   orca builds (13.1), `kite throughput`, ABBA: 3.5M +6.7% (3 at once), 4.67M +3.3% (2), 8M +19%
+   and 12M +17% (2; tests an hour to one decimal). 5*2^17 (n = 5,505,534) +5.4% (2). At 8M and 12M main is also faster on two primes
+   than on Goldilocks. The G0 rule still holds: at 2^19 G0 = 12 is level with 11 (+0.7% at 4.67M),
+   at 3*2^18 it is 4.5% faster, and 10 is 7% slower at both 2^19 sizes.
+   Checked: CUDA ctest 7/7; RES64 equal to main's at 200,001, 430,001, 600,000, 860,001, 1M, 3.5M
+   and 5.5M, and to the known values at 1,927,265 (D922C4B1858B921A) and 7M (FC13AE955FF45CB9);
+   equal with G0 = 8, 9 and 10, `KITE_CUDA_FUSE=0` and both table modes, at 430,001 to 1.4M.
+   RTX 5090 (rented 2026-12-27, capped at 500 W, Ryzen 7 7800X3D), the same two builds, `-gpu-tests`,
+   fresh caches, ABBA, graphs chosen by kite; best rate, each the mean of two that agree within 1.1%:
+
+   | candidate | one test | best count |
+   | --- | --- | --- |
+   | 2393*2^600000-1 | 58.6k to 72.2k (+23%) | 369.2k to 404.1k (8, +9.5%) |
+   | 7143*2^1286601-1 | 55.0k to 67.7k (+23%) | 284.0k to 326.4k (8, +14.9%) |
+   | 1225*2^2200001-1 | 47.3k to 60.3k (+28%) | 177.1k to 204.5k (8, +15.5%) |
+   | 1225*2^3420001-1 | 42.7k to 51.8k (+21%) | 141.7k to 154.1k (8 to 7, +8.7%) |
+   | 2393*2^5500000-1 | 32.5k to 45.1k (+39%) | 88.4k to 103.6k (6 to 5, +17%) |
+
+   At 5.5M kite chose graphs for the new build and not for 0.1.43, so that row includes graphs.
+   RES64 there matches at 600k, 1M and 1,927,265 (a CUDA 12.8 build on the instance).
+   3C-714 reports PRPS 3.0 36.5%, 42.4% and 17.8% faster than kite on a 5090 at the middle three, on
+   whole tests with proofs (forum thread 140, comment 933). If that carries over, about 19%, 23% and
+   8% remain; not measured here.
+   **Needs:** a small-L2 card, if one can be had. The full and factored tables, and the sharing of
+   them (7.1), can now be deleted.
 2. [ ] **Pick the transform shape by timing it on the card.** PRPS times its candidate
    `(tile_log, outer radix)` per GPU and caches the winner for 24 h (`.gprps_tuning_cache`).
    kite fixes the shape by rule: G0 = 11, or 12 from logm 20 and at 3 or 5 times 2^18 (`setup` in cuda.cu), and the smallest
@@ -748,6 +792,21 @@ have half a bit a digit more room.
    So the rule is right at 2^19 on the 5090 as well, and timing the shape per card would find
    nothing to choose at the sizes production runs. The card drew 369 W of its 500 W limit at
    2917 MHz during these runs, so the limit did not shape them.
+
+3. [x] **CRT in the inverse top group** (PRPS 3.0, `ntt_top_fused_dit_crt_relax_kernel`).
+   Tried 2026-12-27 on branch `cuda-crt-fuse`, not adopted. `k_tp_inv_crt` does both primes in one
+   block, then the CRT, and writes one 32-bit relaxed digit a point plus two carried pieces for each
+   run of columns; `k_reduce_relaxed` then has no CRT and no shared-memory staging.
+   `KITE_CUDA_CRTC=16` or `32` turns it on (digits of 20 bits and up). Residues match at 200,001 to
+   1M. On the 5070, on top of item 1: one test 36.4 against 37.3 us at 5.5M and level from 1M to
+   3.5M, but at the best count 0.8% slower at 1.93M (4) and 2.5% slower at 5.5M (2). A block needs
+   twice the shared memory and threads, so fewer run at once, and with several tests the card is
+   already full. 6 and 8 blocks an SM for the reduction, and staging it through shared memory, were
+   no better. PRPS leaves its version off by default from 96 SMs up.
+4. [x] **Block carries added by the next forward pass** (PRPS 3.0's absorber). Not tried. It assumes
+   a carry stops within a few digits, which real primes break (their last residues are all ones or
+   all zeros), so PRPS runs the last 64 squarings another way and keeps snapshots to roll back to.
+   7.5 put the most it could save here under 1.5 us on the 5070.
 
 ## Outside kite (primecrunch)
 

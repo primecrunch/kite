@@ -920,6 +920,7 @@ typedef struct {
     uint32_t graph_n;  // squarings a graph in kite_square_n (KITE_CUDA_GRAPH_N, see graph_default)
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
     int tp;
+    int roots;  // the top group and radix stage build their twiddles from one root a column (RT)
     int tfuse;  // the radix (3 or 5) fused into the top group's kernel (k_tp), or 0
     uint32_t *wk, *wk2;                    // planar residues: the transform, a multiplier's
     uint2 *tlt, *tlti, *tut, *tuti;        // level twiddles, low and top group (Shoup pairs)
@@ -1075,7 +1076,7 @@ static void tp_pow2_tables(cudaStream_t s, const uint32_t *base, const uint32_t 
                            const void *arg, tp_pow2 *T) {
     const uint32_t ps[2] = {TP_P0, TP_P1};
     memset(T, 0, sizeof *T);
-    if (full) {
+    if (full == 1) {
         uint2 *h = (uint2 *)malloc((size_t)2 * nfull * sizeof(uint2)), *d;
         uint32_t *pw = (uint32_t *)malloc((size_t)ne * 4);  // scale * base^e, e < ne
         for (int q = 0; q < 2; q++) {
@@ -1111,6 +1112,28 @@ static void tp_pow2_tables(cudaStream_t s, const uint32_t *base, const uint32_t 
     T->hi = dhi;
     T->k = k;
     T->nlo = nlo;
+    T->nhi = nhi;
+}
+// tp_pow2 in roots mode: base[q]^col for col < 2^k, and base[q]^(2^k*row) for row < nhi
+static void tp_root_tables(cudaStream_t s, const uint32_t *base, const uint32_t *scale, uint32_t k,
+                           uint32_t nhi, tp_pow2 *T) {
+    const uint32_t ps[2] = {TP_P0, TP_P1};
+    memset(T, 0, sizeof *T);
+    uint32_t n = 1u << k, *h = (uint32_t *)malloc((size_t)2 * (n + nhi) * 4), *d;
+    for (int q = 0; q < 2; q++) {
+        uint32_t p = ps[q], R = (uint32_t)((1ull << 32) % p), v = R, step = m_pow(base[q], n, p);
+        for (uint32_t i = 0; i < n; i++, v = m_mul(v, base[q], p)) h[q * n + i] = v;
+        v = R;
+        for (uint32_t i = 0; i < nhi; i++, v = m_mul(v, step, p)) h[2 * n + q * nhi + i] = v;
+        T->one[q] = m_mul(scale[q], R, p);
+    }
+    CK(cudaMalloc(&d, (size_t)2 * (n + nhi) * 4));
+    h2d(s, d, h, (size_t)2 * (n + nhi) * 4);
+    free(h);
+    T->rl = d;
+    T->rh = d + 2 * n;
+    T->k = k;
+    T->nlo = n;
     T->nhi = nhi;
 }
 typedef struct {
@@ -1149,6 +1172,7 @@ static void tp_tw_free(tp_pow2 *t) {
         cudaFree((void *)t[i].full);
         cudaFree((void *)t[i].lo);
         cudaFree((void *)t[i].hi);
+        cudaFree((void *)t[i].rl);
     }
 }
 static void tp_tw_release(cuda_state *st) {
@@ -1238,11 +1262,12 @@ static void tp_setup(cuda_state *st) {
     tp_level_tables(st->s, wtop, Gu, &st->tut, &st->tuti, &st->tl_up);
     uint32_t *hf = (uint32_t *)malloc((size_t)Q * 4);
     for (uint32_t rho = 0; rho < Q; rho++) hf[rho] = ntt_freq(rho, Q);
-    // full tables while all four fit in 60% of L2 (KITE_CUDA_TWFULL=0/1 forces)
-    int l2 = 0, share = (int)env_u32("KITE_CUDA_SHARETW", 1);
-    cudaDeviceGetAttribute(&l2, cudaDevAttrL2CacheSize, dev);
-    size_t bytes = (size_t)2 * 8 * (2 * (size_t)Pm + (r > 1 ? 2 * (size_t)P : 0));
-    int full = (int)env_u32("KITE_CUDA_TWFULL", bytes <= 0.6 * l2);
+    // The top group and radix stage build their twiddles from one root a column (2). 1 and 0 read
+    // them from tables instead, 8 bytes a point or two tables by exponent (KITE_CUDA_TWFULL, for
+    // comparison): slower on the RTX 5070 at every size (cuda-todo 9.1).
+    int share = (int)env_u32("KITE_CUDA_SHARETW", 1);
+    int full = (int)env_u32("KITE_CUDA_TWFULL", 2);
+    st->roots = full == 2;
     tp_layout lay = {S, Q, Pm, hf};
     struct tp_tw_shared *e = NULL;
     if (share) {
@@ -1254,11 +1279,20 @@ static void tp_setup(cuda_state *st) {
     }
     if (!e) {
         tp_pow2 t[4] = {};
-        tp_pow2_tables(st->s, bw[0], bs[0], Pm, full, Pm, tp_col_exp, &lay, &t[0]);
-        tp_pow2_tables(st->s, bw[1], bs[1], Pm, full, Pm, tp_col_exp, &lay, &t[1]);
-        if (r > 1) {
-            tp_pow2_tables(st->s, bw[2], bs[0], P, full, P, tp_radix_exp, &lay, &t[2]);
-            tp_pow2_tables(st->s, bw[3], bs[0], P, full, P, tp_radix_exp, &lay, &t[3]);
+        if (full == 2) {
+            tp_root_tables(st->s, bw[0], bs[0], st->G0, 1, &t[0]);
+            tp_root_tables(st->s, bw[1], bs[1], st->G0, 1, &t[1]);
+            if (r > 1) {
+                tp_root_tables(st->s, bw[2], bs[0], st->G0, Q, &t[2]);
+                tp_root_tables(st->s, bw[3], bs[0], st->G0, Q, &t[3]);
+            }
+        } else {
+            tp_pow2_tables(st->s, bw[0], bs[0], Pm, full, Pm, tp_col_exp, &lay, &t[0]);
+            tp_pow2_tables(st->s, bw[1], bs[1], Pm, full, Pm, tp_col_exp, &lay, &t[1]);
+            if (r > 1) {
+                tp_pow2_tables(st->s, bw[2], bs[0], P, full, P, tp_radix_exp, &lay, &t[2]);
+                tp_pow2_tables(st->s, bw[3], bs[0], P, full, P, tp_radix_exp, &lay, &t[3]);
+            }
         }
         if (share) {
             e = (struct tp_tw_shared *)calloc(1, sizeof *e);
@@ -1944,18 +1978,20 @@ static void reduce_product(kite_ctx *ctx, kite_num *x) {
 
 // R > 1: the top group with the radix-R stage fused in (k_tp), one block for each C columns of
 // all R slices
-template <int G, int C, int R = 1>
+template <int G, int C, int R = 1, bool RT = false>
 static void tp_go(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mode) {
     constexpr int N = 1 << G;
+    if constexpr (C > 1 && !RT)
+        if (st->roots) return tp_go<G, C, R, true>(st, w, dig, mode);
     uint32_t S = 1u << st->G0;
     size_t sh = (size_t)R * tp_words<C>(N * C) * 4;
     dim3 grid(C > 1 ? (R > 1 ? 1 : st->radix) * (S / C) : st->P / N, 2);
     if (C > 1)
-        k_tp<G, C, R><<<grid, (N / 16) * C * R, sh, st->s>>>(
+        k_tp<G, C, R, RT><<<grid, (N / 16) * C * R, sh, st->s>>>(
             w, dig, st->P, st->tut, st->tuti, st->tl_up, st->tcw, st->tcwi, st->tfreq, S, mode,
             st->Lw, st->trt, st->trti, st->trw, st->trwi);
     else
-        k_tp<G, C, 1><<<grid, (N / 16) * C, sh, st->s>>>(
+        k_tp<G, C, 1, false><<<grid, (N / 16) * C, sh, st->s>>>(
             w, dig, st->P, st->tlt, st->tlti, st->tl_lo, st->tcw, st->tcwi, NULL, S, mode, st->Lw,
             st->trt, st->trti, st->trw, st->trwi);
 }
@@ -1994,15 +2030,19 @@ static void tp_radix_fwd(const cuda_state *st, uint32_t *w, const tdig_t *dig) {
     uint32_t m2 = 1u << st->logm;
     dim3 g((m2 + 255) / 256, 2);
     if (st->radix == 3)
-        k_tp_radix_fwd<3><<<g, 256, 0, st->s>>>(w, dig, st->P, m2, st->trt, st->trw, st->Lw);
+        st->roots ? k_tp_radix_fwd<3, true><<<g, 256, 0, st->s>>>(w, dig, st->P, m2, st->trt, st->trw, st->Lw)
+                  : k_tp_radix_fwd<3, false><<<g, 256, 0, st->s>>>(w, dig, st->P, m2, st->trt, st->trw, st->Lw);
     else
-        k_tp_radix_fwd<5><<<g, 256, 0, st->s>>>(w, dig, st->P, m2, st->trt, st->trw, st->Lw);
+        st->roots ? k_tp_radix_fwd<5, true><<<g, 256, 0, st->s>>>(w, dig, st->P, m2, st->trt, st->trw, st->Lw)
+                  : k_tp_radix_fwd<5, false><<<g, 256, 0, st->s>>>(w, dig, st->P, m2, st->trt, st->trw, st->Lw);
 }
 static void tp_radix_inv(const cuda_state *st, uint32_t *w) {
     uint32_t m2 = 1u << st->logm;
     dim3 g((m2 + 255) / 256, 2);
-    if (st->radix == 3) k_tp_radix_inv<3><<<g, 256, 0, st->s>>>(w, st->P, m2, st->trti, st->trwi);
-    else k_tp_radix_inv<5><<<g, 256, 0, st->s>>>(w, st->P, m2, st->trti, st->trwi);
+    if (st->radix == 3) st->roots ? k_tp_radix_inv<3, true><<<g, 256, 0, st->s>>>(w, st->P, m2, st->trti, st->trwi)
+                  : k_tp_radix_inv<3, false><<<g, 256, 0, st->s>>>(w, st->P, m2, st->trti, st->trwi);
+    else st->roots ? k_tp_radix_inv<5, true><<<g, 256, 0, st->s>>>(w, st->P, m2, st->trti, st->trwi)
+                  : k_tp_radix_inv<5, false><<<g, 256, 0, st->s>>>(w, st->P, m2, st->trti, st->trwi);
 }
 // digits -> residues in w, all but the low group (which the caller runs, alone or fused)
 static void tp_forward_top(const cuda_state *st, uint32_t *w, const tdig_t *dig) {
