@@ -3,13 +3,45 @@ name: Test on macOS, build for Linux and Windows CUDA
 # Build and test on GitHub's Apple Silicon runners (macOS 15 and 26): an older chip and
 # older macOS than the M4 / macOS 27 machines kite is developed on. Correctness only; the
 # runners are virtualised, so timings mean nothing. The SME tests skip on M1 (no SME).
+#
+# Runs on pull requests and on main. Not on branch pushes (the pull request covers them) or on tags
+# (the release workflow builds and tests those).
 on:
   push:
+    branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
+  # Merging a pull request usually puts the files it tested on main unchanged. Skip main's run then:
+  # look for a successful pull request run of this workflow on the same git tree.
+  untested:
+    name: Not already tested
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/test-macos-build-cuda.yml/runs"
+            trees=$(gh api "$runs?event=pull_request&status=success&per_page=30" \
+              --jq '.workflow_runs[].head_commit.tree_id') || trees=
+            if grep -qx "$TREE" <<< "$trees"; then run=false; fi
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
   test:
     name: macOS (${{ matrix.os }}) build and test
+    needs: untested
+    if: needs.untested.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +63,8 @@ jobs:
   # and libm, and carries code for every GPU it lists (tools/build-linux-cuda.sh does the checks).
   linux-cuda:
     name: Linux CUDA build check
+    needs: untested
+    if: needs.untested.outputs.run == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -43,6 +77,8 @@ jobs:
   # here (no runtime DLLs, code for every GPU listed) and tested on a machine with a GPU.
   windows-cuda:
     name: Windows CUDA build check
+    needs: untested
+    if: needs.untested.outputs.run == 'true'
     runs-on: windows-2022  # Visual Studio 2022: CUDA 13.0 rejects 2026
     steps:
       - uses: actions/checkout@v7

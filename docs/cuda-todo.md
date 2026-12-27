@@ -712,7 +712,7 @@ have half a bit a digit more room.
    the best count. Radix twiddles in PRPS are factored by row and column (`rad_row[row] ×
    rad_col[col]`, then w², w³, w⁴ by products), the same trade.
    **Needs:** 5070.
-   Shipped in kite 0.1.44 (2026-12-27). `tp_col_roots` and `tp_radix_tw`
+   Shipped in kite 0.1.45 (2026-12-27). `tp_col_roots` and `tp_radix_tw`
    build the twiddles by Montgomery products from one 32-bit root a column (and one a row for the
    radix stage); `KITE_CUDA_TWFULL=1` and `0` still give the full and factored tables. It needs the
    prime as a compile-time constant (`tp_p`, one branch on `blockIdx.y` a kernel): with the prime
