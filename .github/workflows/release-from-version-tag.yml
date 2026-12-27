@@ -63,9 +63,8 @@ jobs:
           name: windows-cuda
           path: dist/*.zip
 
-  release:
-    name: macOS build and test, publish release
-    needs: [linux-cuda, windows-cuda]
+  macos:
+    name: macOS build, test and package
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -73,27 +72,38 @@ jobs:
         run: |
           v=$(sed -n 's/^#define KITE_VERSION "\(.*\)"/\1/p' include/kite.h)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME but KITE_VERSION is $v"; exit 1; }
-          echo "VERSION=$v" >> "$GITHUB_ENV"
       - name: Install GMP (for the test_gmp checks)
         run: brew install gmp
       - name: Build
         run: cmake -S . -B build && make -C build -j3
       - name: Test
         run: cd build && ctest -LE long --output-on-failure
-      - uses: actions/download-artifact@v8
-        with:
-          name: linux-cuda
-          path: dist
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-cuda
-          path: dist
       - name: Package
         run: |
-          name=kite-$VERSION-macos-arm64
+          name=kite-${GITHUB_REF_NAME#v}-macos-arm64
           mkdir -p dist/$name
           cp build/kite-prst build/kite dist/$name/
           tar -C dist -czf dist/$name.tar.gz $name
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/*.tar.gz
+
+  release:
+    name: Publish release
+    needs: [linux-cuda, windows-cuda, macos]  # macos checks that the tag matches KITE_VERSION
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Benchmark script and checksums
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          name=kite-$VERSION-macos-arm64
           sha=$(shasum -a 256 dist/$name.tar.gz | cut -d' ' -f1)
           sed -e "s/@KITE_RELEASE@/$VERSION/" -e "s/@KITE_SHA256@/$sha/" tools/kite-bench.sh > dist/kite-bench.sh
           grep -q '@KITE_' dist/kite-bench.sh && { echo "placeholder left in kite-bench.sh"; exit 1; }

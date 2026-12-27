@@ -2877,3 +2877,10 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - The middle three are the candidates 3C-714 used to compare PRPS 3.0 with kite: PRPS was 36.5%, 42.4% and 17.8%
   faster with 7 or 8 at once. That corrects the view from 20 December that several tests at once hide most of the gap.
   This change would cut it to roughly 19%, 23% and 8% (an estimate: PRPS was not run, and the card was capped at 500 W).
+
+## 2026-12-27 15:25 UTC: the release workflow builds the three platforms side by side
+- The Mac job also published the release, so it waited for the Linux and Windows builds and only then queued for a
+  Mac runner. GitHub had been short of those: on 24 December and today a macOS job was dropped after 15 minutes unassigned.
+- Now the Mac builds, tests and uploads its package alongside the others, and a separate Ubuntu job writes the checksums and
+  publishes. About 5 minutes shorter. A release still needs a Mac runner for the build.
+- The scripts were run locally with `gh` stubbed. The workflow itself first runs at the next tag.
