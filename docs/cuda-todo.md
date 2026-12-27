@@ -712,7 +712,7 @@ have half a bit a digit more room.
    the best count. Radix twiddles in PRPS are factored by row and column (`rad_row[row] ×
    rad_col[col]`, then w², w³, w⁴ by products), the same trade.
    **Needs:** 5070.
-   Done on branch `cuda-root-twiddles` (2026-12-27), not released. `tp_col_roots` and `tp_radix_tw`
+   Shipped in kite 0.1.44 (2026-12-27). `tp_col_roots` and `tp_radix_tw`
    build the twiddles by Montgomery products from one 32-bit root a column (and one a row for the
    radix stage); `KITE_CUDA_TWFULL=1` and `0` still give the full and factored tables. It needs the
    prime as a compile-time constant (`tp_p`, one branch on `blockIdx.y` a kernel): with the prime
@@ -755,7 +755,7 @@ have half a bit a digit more room.
    whole tests with proofs (forum thread 140, comment 933). If that carries over, about 19%, 23% and
    8% remain; not measured here.
    **Needs:** a small-L2 card, if one can be had. The full and factored tables, and the sharing of
-   them (7.1), can be deleted if this ships.
+   them (7.1), can now be deleted.
 2. [ ] **Pick the transform shape by timing it on the card.** PRPS times its candidate
    `(tile_log, outer radix)` per GPU and caches the winner for 24 h (`.gprps_tuning_cache`).
    kite fixes the shape by rule: G0 = 11, or 12 from logm 20 and at 3 or 5 times 2^18 (`setup` in cuda.cu), and the smallest
