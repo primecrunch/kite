@@ -875,6 +875,8 @@ __global__ void RED_BOUNDS
     }
 }
 
+#include "cuda_tp3.cuh"
+
 // ---- backend state ------------------------------------------------------------------------------
 
 typedef struct {
@@ -919,7 +921,7 @@ typedef struct {
     uint32_t nsqg;
     uint32_t graph_n;  // squarings a graph in kite_square_n (KITE_CUDA_GRAPH_N, see graph_default)
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
-    int tp;
+    int tp;  // 1 two primes, 3 three primes (KITE_CUDA_PRIMES=3), 0 Goldilocks
     int tfuse;  // the radix (3 or 5) fused into the top group's kernel (k_tp), or 0
     uint32_t *wk, *wk2;                    // planar residues: the transform, a multiplier's
     uint2 *tlt, *tlti, *tut, *tuti;        // level twiddles, low and top group (Shoup pairs)
@@ -935,7 +937,8 @@ typedef struct {
 } cuda_state;
 
 // bytes per digit in x->g: tdig_t for two primes, 64-bit for Goldilocks
-static size_t dig_bytes(const cuda_state *st) { return st->tp ? sizeof(tdig_t) : 8; }
+static size_t dig_bytes(const cuda_state *st) { return st->tp == 1 ? sizeof(tdig_t) : 8; }
+static uint32_t tp_nq(const cuda_state *st) { return st->tp == 3 ? 3 : 2; }  // primes in use
 
 static const char *prof_names[] = {"radix fwd", "groups fwd", "low fused", "groups inv",
                                    "radix inv", "carry+fold", "", ""};
@@ -1037,14 +1040,14 @@ static uint32_t tp_root(uint32_t p) {
 // k_tp level twiddles for a 2^G point column, roots wN[q] per prime, tl entries per prime
 static void tp_level_tables(cudaStream_t s, const uint32_t *wN, uint32_t G, uint2 **tf, uint2 **ti,
                             uint32_t *tl) {
-    const uint32_t ps[2] = {TP_P0, TP_P1};
+    const uint32_t ps[3] = {TP_P0, TP_P1, TP_P2};
     uint32_t N = 1u << G, NL = G % 4 ? G / 4 : G / 4 - 1;
     size_t tot = 0;
     for (uint32_t j = 0; j < NL; j++) tot += N >> (4 * j);
     if (!tot) tot = 1;
     *tl = (uint32_t)tot;
-    uint2 *hf = (uint2 *)calloc(2 * tot, sizeof(uint2)), *hi = (uint2 *)calloc(2 * tot, sizeof(uint2));
-    for (int q = 0; q < 2; q++) {
+    uint2 *hf = (uint2 *)calloc(3 * tot, sizeof(uint2)), *hi = (uint2 *)calloc(3 * tot, sizeof(uint2));
+    for (int q = 0; q < 3; q++) {
         uint32_t p = ps[q];
         size_t off = (size_t)q * tot;
         for (uint32_t j = 0; j < NL; j++) {
@@ -1058,10 +1061,10 @@ static void tp_level_tables(cudaStream_t s, const uint32_t *wN, uint32_t G, uint
             off += L;
         }
     }
-    CK(cudaMalloc(tf, 2 * tot * sizeof(uint2)));
-    CK(cudaMalloc(ti, 2 * tot * sizeof(uint2)));
-    h2d(s, *tf, hf, 2 * tot * sizeof(uint2));
-    h2d(s, *ti, hi, 2 * tot * sizeof(uint2));
+    CK(cudaMalloc(tf, 3 * tot * sizeof(uint2)));
+    CK(cudaMalloc(ti, 3 * tot * sizeof(uint2)));
+    h2d(s, *tf, hf, 3 * tot * sizeof(uint2));
+    h2d(s, *ti, hi, 3 * tot * sizeof(uint2));
     free(hf);
     free(hi);
 }
@@ -1069,18 +1072,18 @@ static void tp_level_tables(cudaStream_t s, const uint32_t *wN, uint32_t G, uint
 // tp_pow2: base[q]^col for col < 2^k, and base[q]^(2^k*row) for row < nhi
 static void tp_root_tables(cudaStream_t s, const uint32_t *base, const uint32_t *scale, uint32_t k,
                            uint32_t nhi, tp_pow2 *T) {
-    const uint32_t ps[2] = {TP_P0, TP_P1};
+    const uint32_t ps[3] = {TP_P0, TP_P1, TP_P2};
     memset(T, 0, sizeof *T);
-    uint32_t n = 1u << k, *h = (uint32_t *)malloc((size_t)2 * (n + nhi) * 4), *d;
-    for (int q = 0; q < 2; q++) {
+    uint32_t n = 1u << k, *h = (uint32_t *)malloc((size_t)3 * (n + nhi) * 4), *d;
+    for (int q = 0; q < 3; q++) {
         uint32_t p = ps[q], R = (uint32_t)((1ull << 32) % p), v = R, step = m_pow(base[q], n, p);
         for (uint32_t i = 0; i < n; i++, v = m_mul(v, base[q], p)) h[q * n + i] = v;
         v = R;
-        for (uint32_t i = 0; i < nhi; i++, v = m_mul(v, step, p)) h[2 * n + q * nhi + i] = v;
+        for (uint32_t i = 0; i < nhi; i++, v = m_mul(v, step, p)) h[3 * n + q * nhi + i] = v;
         T->one[q] = m_mul(scale[q], R, p);
     }
-    CK(cudaMalloc(&d, (size_t)2 * (n + nhi) * 4));
-    h2d(s, d, h, (size_t)2 * (n + nhi) * 4);
+    CK(cudaMalloc(&d, (size_t)3 * (n + nhi) * 4));
+    h2d(s, d, h, (size_t)3 * (n + nhi) * 4);
     free(h);
     T->rl = d;
     T->k = k;
@@ -1121,13 +1124,13 @@ static void tp_tw_release(cuda_state *st) {
 
 // Roots and tables for the two-prime transform; G0 already set (low group 2^G0, top 2^(m-G0)).
 static void tp_setup(cuda_state *st) {
-    const uint32_t ps[2] = {TP_P0, TP_P1};
+    const uint32_t ps[3] = {TP_P0, TP_P1, TP_P2};
     uint32_t r = st->radix, P = st->P, Pm = 1u << st->logm, S = 1u << st->G0;
     uint32_t Gu = st->logm - st->G0, Q = 1u << Gu;
-    uint32_t hp[2], hpn[2], hw[2][2][8], hws[2][2][8], wlow[2], wtop[2];
+    uint32_t hp[3], hpn[3], hw[3][2][8], hws[3][2][8], wlow[3], wtop[3];
     tp_rdft hr[2][2] = {};
-    uint32_t bw[4][2], bs[2][2] = {{1, 1}, {1, 1}};  // bases w, w^-1, wP, wP^-1; scales
-    for (int q = 0; q < 2; q++) {
+    uint32_t bw[4][3], bs[2][3] = {{1, 1, 1}, {1, 1, 1}};  // bases w, w^-1, wP, wP^-1; scales
+    for (int q = 0; q < 3; q++) {
         uint32_t p = ps[q], wf = tp_root(p);
         uint32_t wP = m_pow(wf, TP_ORD / P, p), wPi = m_inv(wP, p);
         uint32_t w = m_pow(wP, r, p), wi = m_inv(w, p);
@@ -1209,8 +1212,8 @@ static void tp_setup(cuda_state *st) {
     uint2 ci = m_shoup(m_inv(TP_P0 % TP_P1, TP_P1), TP_P1);
     st->crt_inv = ci.x;
     st->crt_invs = ci.y;
-    CK(cudaMalloc(&st->wk, (size_t)2 * P * 4));
-    CK(cudaMalloc(&st->wk2, (size_t)2 * P * 4));
+    CK(cudaMalloc(&st->wk, (size_t)tp_nq(st) * P * 4));
+    CK(cudaMalloc(&st->wk2, (size_t)tp_nq(st) * P * 4));
     // Fuse the radix stage into the top group where its R slices of shared memory fit in 48 KB
     // (KITE_CUDA_FUSE=0 turns it off): saves two passes over the data a squaring.
     uint32_t C = Gu == 9 ? 16 : 32;
@@ -1355,6 +1358,7 @@ static int gold_setup(cuda_state *st) {
 // k_reduce's pieces for a centred coefficient's bits with its sign: |z| < p0*p1/2 < 2^59, or
 // 2^63; b >= 12, so 3 to 6
 static int red_pieces_for(int tp, uint32_t b) {
+    if (tp == 3) return 4;  // k_reduce3
     int np = (int)(((tp ? 60 : 64) + b - 1) / b);
     return np < 3 ? 3 : np;
 }
@@ -1367,6 +1371,7 @@ static int red_pieces_for(int tp, uint32_t b) {
 // primes; 0.999 for floating-point slack).
 static double size_use(int tp, uint64_t n, int kbits, uint32_t b, uint32_t *M, uint32_t *Ly) {
     double lim = 0.999 * (tp ? (double)TP_P0 * TP_P1 / 2 : (double)P_MOD / 2);
+    if (tp == 3) lim *= TP_P2;
     *M = (uint32_t)((n + b - 1) / b);
     *Ly = *M + 4 + (kbits + b - 1) / b;
     double B = ldexp(1.0, (int)b - 1) + 2;
@@ -1410,10 +1415,12 @@ static double size_headroom(void) { return env_u32("KITE_CUDA_HEADROOM", 90) / 1
 static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     uint64_t n = ctx->n;
     int kbits = ilog2(ctx->k) + 1;
+    // three primes: b of 30 to 37, and k*2^b < 2^60 (k_reduce3)
+    if (tp && env_u32("KITE_CUDA_PRIMES", 2) == 3 && kbits <= 23) tp = 3;
     st->tp = tp;
     for (;;) {
         uint32_t M = 0, Ly = 0;
-        for (uint32_t b = 28; b >= 12; b--) {
+        for (uint32_t b = st->tp == 3 ? 37 : 28; b >= 12; b--) {
             if (size_use(st->tp, n, kbits, b, &M, &Ly) < 1 || b == 12) {
                 st->b = b;
                 st->M = M;
@@ -1840,7 +1847,10 @@ static void pace(cuda_state *st) {
 
 template <int NP>
 static void launch_reduce(kite_ctx *ctx, cuda_state *st, uint64_t *z, uint32_t nb) {
-    if (st->tp)
+    if (st->tp == 3)
+        k_reduce3<<<nb, RED_N, 0, st->s>>>(st->wk, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r,
+                                           st->Lw, ctx->n, st->bcar, st->flags, st->rctr, st->err);
+    else if (st->tp)
         k_reduce<true, NP><<<nb, RED_N, 0, st->s>>>(
             st->wk, NULL, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r, st->Lw, ctx->n,
             st->crt_inv, st->crt_invs, st->bcar, st->flags, st->rctr, st->err);
@@ -1871,18 +1881,26 @@ static void reduce_product(kite_ctx *ctx, kite_num *x) {
 // R > 1: the top group with the radix-R stage fused in (k_tp), one block for each C columns of
 // all R slices
 template <int G, int C, int R = 1>
-static void tp_go(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mode) {
+static void tp_go(const cuda_state *st, uint32_t *w, const void *dig, int mode) {
     constexpr int N = 1 << G;
     uint32_t S = 1u << st->G0;
     size_t sh = (size_t)R * tp_words<C>(N * C) * 4;
-    dim3 grid(C > 1 ? (R > 1 ? 1 : st->radix) * (S / C) : st->P / N, 2);
-    k_tp<G, C, R><<<grid, (N / 16) * C * R, sh, st->s>>>(
-        w, dig, st->P, C > 1 ? st->tut : st->tlt, C > 1 ? st->tuti : st->tlti,
+    dim3 grid(C > 1 ? (R > 1 ? 1 : st->radix) * (S / C) : st->P / N, tp_nq(st));
+    if constexpr (C > 1) {
+        if (st->tp == 3) {
+            k_tp<G, C, R, int64_t><<<grid, (N / 16) * C * R, sh, st->s>>>(
+                w, (const int64_t *)dig, st->P, st->tut, st->tuti, st->tl_up, st->tcw, st->tcwi, S, mode,
+                st->Lw, st->trt, st->trti);
+            return;
+        }
+    }
+    k_tp<G, C, R, tdig_t><<<grid, (N / 16) * C * R, sh, st->s>>>(
+        w, (const tdig_t *)dig, st->P, C > 1 ? st->tut : st->tlt, C > 1 ? st->tuti : st->tlti,
         C > 1 ? st->tl_up : st->tl_lo, st->tcw, st->tcwi, S, mode, st->Lw, st->trt, st->trti);
 }
 // the top group, with the radix stage fused in where st->tfuse says so
 template <int G, int C>
-static void tp_go_top(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mode) {
+static void tp_go_top(const cuda_state *st, uint32_t *w, const void *dig, int mode) {
     if constexpr ((1 << G) * C * 5 * 17 / 16 * 4 <= 48 * 1024) {
         if (st->tfuse == 5) return tp_go<G, C, 5>(st, w, dig, mode);
     }
@@ -1901,7 +1919,7 @@ static void tp_low(const cuda_state *st, uint32_t *w, int mode) {
     }
 }
 // top group: 32 columns per block (128-byte rows), 16 for 512-point columns
-static void tp_top(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mode) {
+static void tp_top(const cuda_state *st, uint32_t *w, const void *dig, int mode) {
     switch (st->logm - st->G0) {
     case 4: tp_go_top<4, 32>(st, w, dig, mode); break;
     case 5: tp_go_top<5, 32>(st, w, dig, mode); break;
@@ -1911,20 +1929,26 @@ static void tp_top(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mod
     default: tp_go_top<9, 16>(st, w, dig, mode); break;
     }
 }
-static void tp_radix_fwd(const cuda_state *st, uint32_t *w, const tdig_t *dig) {
+static void tp_radix_fwd(const cuda_state *st, uint32_t *w, const void *dig) {
     uint32_t m2 = 1u << st->logm;
-    dim3 g((m2 + 255) / 256, 2);
-    if (st->radix == 3) k_tp_radix_fwd<3><<<g, 256, 0, st->s>>>(w, dig, st->P, m2, st->trt, st->Lw);
-    else k_tp_radix_fwd<5><<<g, 256, 0, st->s>>>(w, dig, st->P, m2, st->trt, st->Lw);
+    dim3 g((m2 + 255) / 256, tp_nq(st));
+#define RF(R, D) \
+    k_tp_radix_fwd<R, D><<<g, 256, 0, st->s>>>(w, (const D *)dig, st->P, m2, st->trt, st->Lw)
+    if (st->tp == 3) {
+        if (st->radix == 3) RF(3, int64_t);
+        else RF(5, int64_t);
+    } else if (st->radix == 3) RF(3, tdig_t);
+    else RF(5, tdig_t);
+#undef RF
 }
 static void tp_radix_inv(const cuda_state *st, uint32_t *w) {
     uint32_t m2 = 1u << st->logm;
-    dim3 g((m2 + 255) / 256, 2);
+    dim3 g((m2 + 255) / 256, tp_nq(st));
     if (st->radix == 3) k_tp_radix_inv<3><<<g, 256, 0, st->s>>>(w, st->P, m2, st->trti);
     else k_tp_radix_inv<5><<<g, 256, 0, st->s>>>(w, st->P, m2, st->trti);
 }
 // digits -> residues in w, all but the low group (which the caller runs, alone or fused)
-static void tp_forward_top(const cuda_state *st, uint32_t *w, const tdig_t *dig) {
+static void tp_forward_top(const cuda_state *st, uint32_t *w, const void *dig) {
     if (st->radix > 1 && !st->tfuse) {
         tp_radix_fwd(st, w, dig);
         dig = NULL;
@@ -1948,7 +1972,7 @@ static void tp_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
     tp_low(st, st->wk2, 0);
     tp_forward_top(st, st->wk, (const tdig_t *)x->g);
     tp_low(st, st->wk, 0);
-    k_tp_pmul<<<dim3((st->P + 255) / 256, 2), 256, 0, st->s>>>(st->wk, st->wk2, st->P);
+    k_tp_pmul<<<dim3((st->P + 255) / 256, tp_nq(st)), 256, 0, st->s>>>(st->wk, st->wk2, st->P);
     tp_low(st, st->wk, 1);
     tp_inverse_top(st, st->wk);
     reduce_product(ctx, x);
@@ -2099,7 +2123,7 @@ static void cuda_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
 static void cuda_mul_small(kite_ctx *ctx, kite_num *x, int64_t m) {
     cuda_state *st = ST(ctx);
     uint32_t g = (st->Lw + 255) / 256;
-    if (!st->tp) {
+    if (st->tp != 1) {
         k_scale<<<g, 256, 0, st->s>>>((uint64_t *)x->g, (uint64_t *)x->g, st->Ly, st->Lw, m);
         return carry_fold2(ctx, (uint64_t *)x->g);
     }
@@ -2110,7 +2134,7 @@ static void cuda_mul_small(kite_ctx *ctx, kite_num *x, int64_t m) {
 static void addsub(kite_ctx *ctx, kite_num *x, const kite_num *y, int sub) {
     cuda_state *st = ST(ctx);
     uint32_t g = (st->Lw + 255) / 256;
-    if (!st->tp) {
+    if (st->tp != 1) {
         k_addsub<<<g, 256, 0, st->s>>>((const uint64_t *)x->g, (const uint64_t *)y->g, (uint64_t *)x->g,
                                        st->Ly, st->Lw, sub);
         return carry_fold2(ctx, (uint64_t *)x->g);
@@ -2143,9 +2167,9 @@ static void kbench(kite_ctx *ctx) {
         fprintf(stderr, "  %-14s %7.2f us\n", name, ms_ * 1000 / 200);                       \
     } while (0)
     fprintf(stderr, "kite cuda kernels: %s, P = %u*2^%u, b = %u, G0 = %u, groups %u\n",
-            st->tp ? "two primes" : "Goldilocks", st->radix, st->logm, st->b, st->G0, st->ngr);
+            st->tp == 3 ? "three primes" : st->tp ? "two primes" : "Goldilocks", st->radix, st->logm, st->b, st->G0, st->ngr);
     if (st->tp) {
-        CK(cudaMemsetAsync(st->wk, 0, (size_t)st->P * 8, st->s));
+        CK(cudaMemsetAsync(st->wk, 0, (size_t)tp_nq(st) * st->P * 4, st->s));
         if (st->radix > 1 && !st->tfuse) KB("radix fwd", tp_radix_fwd(st, st->wk, (const tdig_t *)x));
         KB(st->tfuse ? "radix+top fwd" : "top fwd",
            tp_top(st, st->wk, st->radix > 1 && !st->tfuse ? NULL : (const tdig_t *)x, 0));
@@ -2225,7 +2249,7 @@ static void cuda_get_value(kite_ctx *ctx, const kite_num *x, uint64_t *v) {
     cuda_state *st = ST(ctx);
     CK(cudaMemcpyAsync(st->hbuf, x->g, (size_t)st->Ly * dig_bytes(st), cudaMemcpyDeviceToHost, st->s));
     check_err(st);  // synchronises the stream
-    if (st->tp)  // widen in place, from the top down so nothing is overwritten before it is read
+    if (st->tp == 1)  // widen in place, from the top down so nothing is overwritten before it is read
         for (uint32_t i = st->Ly; i-- > 0;) st->hbuf[i] = (uint64_t)(int64_t)((const tdig_t *)st->hbuf)[i];
     size_t na = ((size_t)st->Ly * st->b + 64) / 64 + 2;
     uint64_t *p = (uint64_t *)calloc(na, 8), *m = (uint64_t *)calloc(na, 8);
@@ -2262,7 +2286,7 @@ static void cuda_set_value(kite_ctx *ctx, kite_num *x, const uint64_t *v) {
         carry = d >= half;
         st->hbuf[i] = (uint64_t)(carry ? d - 2 * half : d);
     }
-    if (st->tp)  // narrow in place, from the bottom up (b <= 28, so the digits fit)
+    if (st->tp == 1)  // narrow in place, from the bottom up (b <= 28, so the digits fit)
         for (uint32_t i = 0; i < st->P; i++) ((tdig_t *)st->hbuf)[i] = (tdig_t)st->hbuf[i];
     CK(cudaMemcpyAsync(x->g, st->hbuf, (size_t)st->P * dig_bytes(st), cudaMemcpyHostToDevice, st->s));
     CK(cudaStreamSynchronize(st->s));  // hbuf is reused
@@ -2402,7 +2426,7 @@ static int tests_path(char *path, size_t len) {
     return snprintf(path, len, "%s/.kite/cuda_tests.txt", home) > 0;
 }
 static void tests_key(const cuda_state *st, char *key, size_t len) {
-    snprintf(key, len, "kite-%s|%s|%s:%u*2^%u", KITE_VERSION, device_name(), st->tp ? "tp" : "gold",
+    snprintf(key, len, "kite-%s|%s|%s:%u*2^%u", KITE_VERSION, device_name(), st->tp == 3 ? "tp3" : st->tp ? "tp" : "gold",
              st->radix, st->logm);
     for (char *c = key; *c; c++)
         if (*c == ' ') *c = '_';

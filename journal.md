@@ -2908,3 +2908,16 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Its pull request's two Mac jobs were dropped after 15 minutes without a runner. The same tests passed on Andy's Mac
   (25/25) and it was merged on that.
 - A second push to a pull request now cancels the first one's run, which frees its Mac runners.
+
+## 2026-12-27 19:00 UTC: three primes instead of two, a prototype (branch cuda-three-primes)
+- Hardware counters on orca's RTX 5070 (0.1.46, best tests at once, n = 1.93M, 5.5M, 10M): GPU 100% busy, 63 to 64% of
+  instruction slots used, almost no DRAM traffic up to 5.5M, card at its 250 W limit. So the limit is arithmetic and
+  power, and the way on is fewer instructions a squaring.
+- With a third prime (880803841 = 420*2^21 + 1) a digit holds 36 or 37 bits instead of 21 or 22. Counting residues, that is
+  25% less transform work over about 40% of n from 600k to 12M, and 0 to 10% less elsewhere. The carry needs 128 bits.
+- `KITE_CUDA_PRIMES=3` turns it on. Residues equal two primes' at 200,001, 430,001, 860,001, 1M and 1,927,280.
+- Rented 5070 (250 W, release toolchain, graphs off, mirrored order, two runs each), best tests at once against 0.1.46:
+  1.15M +12.8%, 4.4M +16.3%, 8.6M +20.6% (the 25% sizes); 5.5M -12.2%, 10,005,806 -9.5% (6% sizes).
+- The prototype's two-prime path is 4 to 5% slower than 0.1.46, not yet explained; it must be level before any release.
+  Also open: k above 2^23, choosing two or three primes by timing, and a faster carry.
+- Dropped on the way: a radix-7 stage, which would shorten the transform for only 18% of that range, 2.3% on average.
