@@ -2852,3 +2852,20 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
   2^19 on two primes at n = 5,504,700: 32.2k and 32.1k.
 - The length alone (25% more points) predicts about 25.7k, so 5·2^17 runs 7% under that. None of the existing
   settings recovers it. No code change.
+
+## 2026-12-27 14:30 UTC: computed twiddles on the GPU, from reading PRPS 3.0
+- 3C-714's PRPS 3.0 source suggested three changes to the CUDA backend. All were tried on the RTX 5070 with crunch
+  stopped; ideas only, no code taken (PRPS is GPL, kite MIT). Tables in docs/cuda-todo.md section 9.
+- Computed twiddles (branch `cuda-root-twiddles`): the top group builds its column twiddles from one 32-bit root a
+  column instead of reading 8 bytes a point. Release toolchain against 0.1.43 at kite's tests-at-once count: +11.8% at
+  n = 600k, +5.5% at 1M, +7.0% at 1.93M, +9.5% at 5.5M; one test +12 to 22%. Residues match to n = 7M. Not released.
+- It works only with the prime as a compile-time constant. With the prime read at run time the same change was 10 to 16%
+  slower than main, and constant primes with the old tables were slower too for one test at 1.93M and 5.5M.
+- CRT fused into the inverse top group (branch `cuda-crt-fuse`): one test at 5.5M got 2% faster, but production's two at
+  once got 2.5% slower. Dropped.
+- PRPS's deferred carry was not tried: it relies on carries stopping early, which fails on real primes.
+- 5*2^17 (n just above 5.5M), 25% slower than its neighbour since the 24 December check, gains 5.4%, so most of that
+  step remains.
+- Still to do before a release: time it on a 4090 or 5090.
+- Blog angle: two changes that each made the program slower, and made it up to 12% faster together. Testing them one at
+  a time would have thrown both away.

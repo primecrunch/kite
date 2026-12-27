@@ -1262,11 +1262,11 @@ static void tp_setup(cuda_state *st) {
     tp_level_tables(st->s, wtop, Gu, &st->tut, &st->tuti, &st->tl_up);
     uint32_t *hf = (uint32_t *)malloc((size_t)Q * 4);
     for (uint32_t rho = 0; rho < Q; rho++) hf[rho] = ntt_freq(rho, Q);
-    // full tables while all four fit in 60% of L2 (KITE_CUDA_TWFULL=0/1 forces)
-    int l2 = 0, share = (int)env_u32("KITE_CUDA_SHARETW", 1);
-    cudaDeviceGetAttribute(&l2, cudaDevAttrL2CacheSize, dev);
-    size_t bytes = (size_t)2 * 8 * (2 * (size_t)Pm + (r > 1 ? 2 * (size_t)P : 0));
-    int full = (int)env_u32("KITE_CUDA_TWFULL", bytes <= 0.6 * l2);
+    // The top group and radix stage build their twiddles from one root a column (2). 1 and 0 read
+    // them from tables instead, 8 bytes a point or two tables by exponent (KITE_CUDA_TWFULL, for
+    // comparison): slower on the RTX 5070 at every size (cuda-todo 9.1).
+    int share = (int)env_u32("KITE_CUDA_SHARETW", 1);
+    int full = (int)env_u32("KITE_CUDA_TWFULL", 2);
     st->roots = full == 2;
     tp_layout lay = {S, Q, Pm, hf};
     struct tp_tw_shared *e = NULL;
@@ -1287,12 +1287,12 @@ static void tp_setup(cuda_state *st) {
                 tp_root_tables(st->s, bw[3], bs[0], st->G0, Q, &t[3]);
             }
         } else {
-        tp_pow2_tables(st->s, bw[0], bs[0], Pm, full, Pm, tp_col_exp, &lay, &t[0]);
-        tp_pow2_tables(st->s, bw[1], bs[1], Pm, full, Pm, tp_col_exp, &lay, &t[1]);
-        if (r > 1) {
-            tp_pow2_tables(st->s, bw[2], bs[0], P, full, P, tp_radix_exp, &lay, &t[2]);
-            tp_pow2_tables(st->s, bw[3], bs[0], P, full, P, tp_radix_exp, &lay, &t[3]);
-        }
+            tp_pow2_tables(st->s, bw[0], bs[0], Pm, full, Pm, tp_col_exp, &lay, &t[0]);
+            tp_pow2_tables(st->s, bw[1], bs[1], Pm, full, Pm, tp_col_exp, &lay, &t[1]);
+            if (r > 1) {
+                tp_pow2_tables(st->s, bw[2], bs[0], P, full, P, tp_radix_exp, &lay, &t[2]);
+                tp_pow2_tables(st->s, bw[3], bs[0], P, full, P, tp_radix_exp, &lay, &t[3]);
+            }
         }
         if (share) {
             e = (struct tp_tw_shared *)calloc(1, sizeof *e);

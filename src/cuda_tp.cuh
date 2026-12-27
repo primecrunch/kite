@@ -59,8 +59,9 @@ __device__ __forceinline__ uint32_t tp_mont(uint32_t a, uint32_t b, uint32_t p, 
     return (uint32_t)((t + (uint64_t)m * p) >> 32);
 }
 
-// L-point DFT (L <= 16) with root w16^(16/L): natural order in, bit-reversed out
-template <int L>
+// L-point DFT (L <= 16) with root w16^(16/L): natural order in, bit-reversed out. LAZY leaves all
+// outputs but a[0] in [0, 4p), for a caller that multiplies them by tp_shoup next (any 32 bits)
+template <int L, bool LAZY = false>
 __device__ __forceinline__ void tp_dif(uint32_t *a, int q) {
     const uint32_t p = tp_p(q), p2 = 2 * p;
 #pragma unroll
@@ -70,6 +71,11 @@ __device__ __forceinline__ void tp_dif(uint32_t *a, int q) {
             if (!(i & h)) {
                 const int e = (16 / (2 * h)) * (i & (h - 1));
                 uint32_t u = a[i], v = a[i + h];
+                if (LAZY && h == 1) {
+                    a[i] = i ? u + v : tp_r2(u + v, p2);
+                    a[i + h] = u - v + p2;
+                    continue;
+                }
                 a[i] = tp_r2(u + v, p2);
                 a[i + h] = e ? tp_shoup(u - v + p2, c_tp_w[q][0][e], c_tp_ws[q][0][e], p)
                              : tp_sub(u, v, p2);
@@ -197,7 +203,7 @@ __device__ __forceinline__ void tp_cols(uint32_t *smt, uint32_t *xb, const tdig_
 #pragma unroll
             for (int r = 0; r < 16; r++)
                 a[r] = j == 0 ? TLOAD(base + M * r) : smt[TSI(base + M * r)];
-            tp_dif<16>(a, q);
+            tp_dif<16, true>(a, q);
 #pragma unroll
             for (int i = 1; i < 16; i++) {
                 uint2 tw = tf[toff + i * M + m];
