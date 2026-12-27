@@ -1550,7 +1550,8 @@ static double time_squarings_n(kite_ctx *ctx, int warm, int iters) {
 static double time_squarings(kite_ctx *ctx) { return time_squarings_n(ctx, 30, 100); }
 
 // Field choice cache: one line per GPU and pair of lengths, "<key> <tp|gold> <us> <us>".
-// tp3 too, with a third time, where three primes were timed.
+// tp3 too, with a third time, where three primes were timed. Where two primes and three were then
+// timed with several tests at once, a later line decides: "<key> <tp|tp3> <rate> <rate> tests-at-once".
 // $KITE_CUDA_CACHE, else ~/.kite/cuda_field.txt.
 static int cache_path(char *path, size_t len) {
     const char *e = getenv("KITE_CUDA_CACHE"), *home = plat_home();
@@ -1561,14 +1562,20 @@ static int cache_path(char *path, size_t len) {
     return snprintf(path, len, "%s/.kite/cuda_field.txt", home) > 0;
 }
 static int field_of(const char *s) { return !strcmp(s, "tp3") ? 3 : !strcmp(s, "tp"); }
-static int cache_lookup(const char *key) {  // 1 two primes, 3 three, 0 Goldilocks, -1 absent
+// 1 two primes, 3 three, 0 Goldilocks, -1 absent. *settled: the choice was made by timing several
+// tests at once (field_settle), not one.
+static int cache_lookup(const char *key, int *settled) {
     char path[512], line[512], k[400], v[16];
+    *settled = 0;
     if (!cache_path(path, sizeof path)) return -1;
     FILE *f = fopen(path, "r");
     if (!f) return -1;
     int r = -1;
     while (fgets(line, sizeof line, f))
-        if (sscanf(line, "%399s %15s", k, v) == 2 && !strcmp(k, key)) r = field_of(v);
+        if (sscanf(line, "%399s %15s", k, v) == 2 && !strcmp(k, key)) {
+            r = field_of(v);
+            *settled = strstr(line, " tests-at-once") != NULL;
+        }
     fclose(f);
     return r;
 }
@@ -1595,10 +1602,17 @@ static int three_worth(const cuda_state *two, const cuda_state *three) {
                                  0.92 * 2.0 * ((uint64_t)two->radix << two->logm);
 }
 
+// Set while kite_cuda_best_tests times one field against another: 1 or 3 makes every new context
+// use it; -1 otherwise.
+static int field_force = -1;
+
 // The field kite_ctx_new uses for ctx's k and n: 1 two primes, 3 three, 0 Goldilocks, or -1 when it has
 // yet to be measured on this GPU, key being what to cache the choice under. KITE_CUDA_FIELD=tp,
-// tp3 or gold forces one. No GPU time.
-static int field_choice(const kite_ctx *ctx, char *key, size_t len) {
+// tp3 or gold forces one. *rival: the field several tests at once have yet to be timed against it
+// in, or -1. No GPU time.
+static int field_choice(const kite_ctx *ctx, char *key, size_t len, int *rival) {
+    *rival = -1;
+    if (field_force >= 0) return field_force;
     const char *fe = getenv("KITE_CUDA_FIELD");
     if (fe && (!strcmp(fe, "gold") || !strcmp(fe, "tp") || !strcmp(fe, "tp3"))) return field_of(fe);
     cuda_state ts, gs, t3;  // the candidates' sizes, for the cache key
@@ -1615,7 +1629,9 @@ static int field_choice(const kite_ctx *ctx, char *key, size_t len) {
              ts.radix, ts.logm, gs.radix, gs.logm, w3 ? t3.radix : 0, w3 ? t3.logm : 0);
     for (char *c = key; *c; c++)
         if (*c == ' ') *c = '_';
-    return cache_lookup(key);
+    int settled, f = cache_lookup(key, &settled);
+    if (w3 && f > 0 && !settled) *rival = f == 3 ? 1 : 3;
+    return f;
 }
 
 // Field: both are timed once per GPU and pair of transform lengths, which differ because two
@@ -1632,7 +1648,7 @@ static int cuda_init(kite_ctx *ctx) {
     if (!a) return -1;
     ctx->bk = a;
     char key[400];
-    int choice = field_choice(ctx, key, sizeof key);
+    int rival, choice = field_choice(ctx, key, sizeof key, &rival);
     if (ctx->variant) {
         // A run checking another (kite_opts.variant): odd variants take the other field where
         // both fit, and every two steps a bit off the digit size, so variant v and v + 1 never
@@ -2505,8 +2521,8 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
     c.k = k;
     c.n = n;
     char key[400];
-    int field = field_choice(&c, key, sizeof key);
-    if (field < 0) return 0;
+    int rival, field = field_choice(&c, key, sizeof key, &rival);
+    if (field < 0 || rival >= 0) return 0;
     cuda_state st;
     memset(&st, 0, sizeof st);
     choose_size(&c, &st, field, 0);
@@ -2557,29 +2573,14 @@ static double tests_sweep(uint64_t k, uint64_t n, uint64_t iters, double *rate, 
     return top;
 }
 
-extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
-    int best = kite_cuda_known_tests(k, n);
-    if (best > 0) return best;
-    kite_opts o;
-    memset(&o, 0, sizeof o);
-    o.backend = KITE_BACKEND_CUDA;
-    kite_ctx *ctx = kite_ctx_new(k, n, -1, &o);  // measures the field if it has to
-    if (!ctx) return 1;
-    char key[400], path[512];
-    tests_key(ST(ctx), key, sizeof key);
-    best = tests_lookup(key);
-    double us = best > 0 ? 0 : time_squarings(ctx);
-    kite_ctx_free(ctx);
-    if (best > 0) return best;
-    uint64_t iters = (uint64_t)(TESTS_SECS * 1e6 / (us > 1 ? us : 1));  // per count, as one test alone
-    if (iters < 500) iters = 500;
-    conc_rate(k, n, 2, (uint64_t)(TESTS_WARM_SECS / TESTS_SECS * (double)iters) / 2);
-    // Both ways of launching, unless KITE_CUDA_GRAPH fixes one: the platform's default first.
-    const char *ge = getenv("KITE_CUDA_GRAPH");
-    int fixed = ge && *ge, first = fixed ? atoi(ge) != 0 : (int)graph_default();
+// Sweeps the counts for one transform, with graphs and without (mode -1) or one way only (0, 1),
+// and caches the count picked, *best. Returns the best rate; *used is the way it ran.
+static double tests_measure(uint64_t k, uint64_t n, const char *key, uint64_t iters, int mode,
+                            int fixed, int *best, int *used) {
+    int first = mode >= 0 ? mode : (int)graph_default();
     double rate[2][TESTS_MAX + 1] = {{0}}, top[2] = {0, 0};
     int last[2] = {0, 0};
-    for (int m = 0; m < (fixed ? 1 : 2); m++) {
+    for (int m = 0; m < (mode >= 0 ? 1 : 2); m++) {
         int g = m ? !first : first;
         graph_force = g;
         top[g] = tests_sweep(k, n, iters, rate[g], &last[g]);
@@ -2591,19 +2592,67 @@ extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
     // count picked at n = 1M, +14% at 1.93M, level from 4.67M and 2% down at 8M; on the RTX 5070
     // 0.7 to 5% slower. The other mode must win by GRAPH_MARGIN, so noise keeps the default.
     int g = first;
-    if (!fixed && top[!first] > GRAPH_MARGIN * top[first]) g = !first;
-    best = 1;
-    while (best < last[g] && rate[g][best] < 0.97 * top[g]) best++;
+    if (mode < 0 && top[!first] > GRAPH_MARGIN * top[first]) g = !first;
+    *best = 1;
+    while (*best < last[g] && rate[g][*best] < 0.97 * top[g]) ++*best;
+    *used = g;
+    char path[512];
     FILE *f;
     if (tests_path(path, sizeof path) && (f = fopen(path, "a"))) {
         // the graph line first: kite_cuda_known_tests counts a size as known only with both
         if (!fixed) fprintf(f, "%s|graphs %s %.0f %.0f\n", key, g ? "on" : "off", top[0], top[1]);
-        fprintf(f, "%s %d", key, best);
+        fprintf(f, "%s %d", key, *best);
         for (int c = 1; c <= last[g]; c++) fprintf(f, " %.0f", rate[g][c]);
         fprintf(f, "\n");
         fclose(f);
     }
-    return best;
+    return top[g];
+}
+
+// Two primes or three where cuda_init timed both: one test alone does not fill a large card, so
+// its timing can tie or point the wrong way (RTX 5090 at n = 4.4M, 2026-12-27: 28.7 us each for one
+// test, three primes 17% ahead with several). So the rival's counts are swept too, launched the way
+// that suited the first, and the better rate decides.
+extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
+    int best = kite_cuda_known_tests(k, n);
+    if (best > 0) return best;
+    kite_opts o;
+    memset(&o, 0, sizeof o);
+    o.backend = KITE_BACKEND_CUDA;
+    kite_ctx *ctx = kite_ctx_new(k, n, -1, &o);  // measures the field, one test at a time, if it has to
+    if (!ctx) return 1;
+    char key[400], fkey[400], path[512];
+    tests_key(ST(ctx), key, sizeof key);
+    int rival, field = field_choice(ctx, fkey, sizeof fkey, &rival);
+    best = rival >= 0 ? 0 : tests_lookup(key);
+    double us = best > 0 ? 0 : time_squarings(ctx);
+    cuda_state rs;
+    memset(&rs, 0, sizeof rs);
+    if (rival >= 0) choose_size(ctx, &rs, rival, 0);
+    kite_ctx_free(ctx);
+    if (best > 0) return best;
+    uint64_t iters = (uint64_t)(TESTS_SECS * 1e6 / (us > 1 ? us : 1));  // per count, as one test alone
+    if (iters < 500) iters = 500;
+    conc_rate(k, n, 2, (uint64_t)(TESTS_WARM_SECS / TESTS_SECS * (double)iters) / 2);
+    // Both ways of launching, unless KITE_CUDA_GRAPH fixes one: the platform's default first.
+    const char *ge = getenv("KITE_CUDA_GRAPH");
+    int fixed = ge && *ge, g;
+    double top = tests_measure(k, n, key, iters, fixed ? atoi(ge) != 0 : -1, fixed, &best, &g);
+    if (rival < 0) return best;
+    char rkey[400];
+    int rbest, rg;
+    tests_key(&rs, rkey, sizeof rkey);
+    field_force = rival;
+    double rtop = tests_measure(k, n, rkey, iters, g, fixed, &rbest, &rg);
+    field_force = -1;
+    int win = rtop > top ? rival : field;
+    FILE *f = cache_path(path, sizeof path) ? fopen(path, "a") : NULL;
+    if (f) {
+        fprintf(f, "%s %s %.0f %.0f tests-at-once\n", fkey, win == 3 ? "tp3" : "tp",
+                field == 3 ? rtop : top, field == 3 ? top : rtop);
+        fclose(f);
+    }
+    return win == rival ? rbest : best;
 }
 
 extern "C" const kite_backend_ops kite_cuda_ops = {
