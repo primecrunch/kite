@@ -721,88 +721,17 @@ __device__ __forceinline__ void red_pieces(int64_t z, uint32_t b, int64_t bias, 
     p[NP - 1] = y >> ((NP - 2) * b);
 }
 
-// 5 blocks an SM: 240 on a 5070, one wave to n = 5M. sm_75 has at most 1024 threads an SM, so
-// 5 blocks of 256 cannot fit; ptxas dropped the hint there with a warning, so it gets none.
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
-#define RED_BOUNDS __launch_bounds__(RED_N)
-#else
-#define RED_BOUNDS __launch_bounds__(RED_N, 5)
-#endif
-template <bool TPIN, int NP>
-__global__ void RED_BOUNDS
-    k_reduce(const uint32_t *w, const uint64_t *zc, uint32_t P, uint32_t M, uint32_t d, int64_t k,
-             uint32_t b, void *rv, uint32_t lim, uint64_t n, uint32_t inv, uint32_t invs,
-             int64_t *bcar, unsigned *flags, unsigned long long *ctr, int *err) {
-    static_assert(NP - 1 <= RED_H, "pieces reach past the digits loaded below the block");
-    __shared__ int64_t zl[RS(RED_H + RED_T)], zh[RS(RED_H + RED_T)], wc[RED_N / 32];
-    __shared__ unsigned long long tk;
-    __shared__ bool last;
+// k_reduce's second half: carry this thread's digits u[0..RED_D), take the carry-in, store them, and
+// in the grid's last block to finish do fold 2. u[RED_D..W) are the digits above the block's top
+// thread, read only there, in the block at lim.
+template <bool TPIN, int W>
+__device__ __forceinline__ void
+    red_finish(int64_t *u, int64_t *wc, bool *lastp, uint32_t blk, unsigned gen, uint32_t M, uint32_t d,
+               int64_t k, uint32_t b, void *rv, uint32_t lim, uint64_t n, int64_t *bcar,
+               unsigned *flags, unsigned long long *ctr, int *err) {
     const uint32_t t = threadIdx.x, lane = t & 31, nb = gridDim.x;
-    if (t == 0) tk = atomicAdd(&ctr[0], 1ull);
-    __syncthreads();
-    const uint32_t blk = (uint32_t)(tk % nb);
-    const unsigned gen = (unsigned)(tk / nb) + 1;
     const size_t base = (size_t)blk * RED_T;
-
-    // z_lo = z_j (j < M) and z_hi = z_(j+M) (j + M < P) for the block's digits, at shared
-    // e = RED_H + digit, and in a last round the RED_H digits below the block: every load is
-    // issued before the first CRT needs one
-    uint32_t a[RED_D + 1][4];
-    bool lo_on[RED_D + 1], hi_on[RED_D + 1];
-#pragma unroll
-    for (int q = 0; q <= RED_D; q++) {
-        bool on = q < RED_D || (t < RED_H && blk > 0);
-        size_t j = base + (q < RED_D ? t + q * RED_N : t) - (q < RED_D ? 0 : RED_H);
-        lo_on[q] = on && j < M;
-        hi_on[q] = on && j + M < P;
-        if (TPIN) {
-            a[q][0] = lo_on[q] ? w[j] : 0;
-            a[q][1] = lo_on[q] ? w[P + j] : 0;
-            a[q][2] = hi_on[q] ? w[j + M] : 0;
-            a[q][3] = hi_on[q] ? w[P + j + M] : 0;
-        }
-    }
-#pragma unroll
-    for (int q = 0; q <= RED_D; q++) {
-        if (q == RED_D && t >= RED_H) break;
-        size_t j = base + (q < RED_D ? t + q * RED_N : t) - (q < RED_D ? 0 : RED_H);
-        int64_t lo, hi;
-        if (TPIN) {
-            lo = lo_on[q] ? tp_crt(a[q][0], a[q][1], inv, invs) : 0;
-            hi = hi_on[q] ? tp_crt(a[q][2], a[q][3], inv, invs) : 0;
-        } else {
-            lo = lo_on[q] ? (int64_t)zc[j] : 0;
-            hi = hi_on[q] ? (int64_t)zc[j + M] : 0;
-        }
-        uint32_t e = q < RED_D ? RED_H + t + q * RED_N : t;
-        zl[RS(e)] = lo;
-        zh[RS(e)] = hi;
-    }
-    __syncthreads();
-
-    // This thread's RED_D digits from the z at them and the NP - 1 below, each cut into pieces
-    // once; u[RED_D..] are the digits above, which only the block's top thread keeps (the check
-    // at lim). Then carried.
-    constexpr int W = RED_D + NP - 1;
-    const int64_t half = 1ll << (b - 1), B = 1ll << b, D2 = 1ll << d;
-    int64_t bias = 0;
-#pragma unroll
-    for (int i = 0; i < NP - 2; i++) bias += 1ll << (i * b + b - 1);
-    const uint32_t m0 = RED_H + t * RED_D - (NP - 1);
-    int64_t u[W];
-#pragma unroll
-    for (int i = 0; i < W; i++) u[i] = 0;
-#pragma unroll
-    for (int v = 0; v < W; v++) {
-        int64_t pl[NP], ph[NP];
-        red_pieces<NP>(zl[RS(m0 + v)], b, bias, pl);
-        red_pieces<NP>(zh[RS(m0 + v)], b, bias, ph);
-#pragma unroll
-        for (int i = 0; i < NP; i++) {
-            int o = v - (NP - 1) + i;
-            if (o >= 0) u[o] += k * pl[i] + D2 * ph[i];
-        }
-    }
+    const int64_t half = 1ll << (b - 1), B = 1ll << b;
     int64_t c = 0;
 #pragma unroll
     for (int q = 0; q < RED_D; q++) {
@@ -866,13 +795,206 @@ __global__ void RED_BOUNDS
     // 5.6 us at n = 1.93M on the 5070.)
     __threadfence();
     __syncthreads();
-    if (t == 0) last = atomicAdd(&ctr[1], 1ull) % nb == nb - 1;
+    if (t == 0) *lastp = atomicAdd(&ctr[1], 1ull) % nb == nb - 1;
     __syncthreads();
-    if (last && t < 32) {
+    if (*lastp && t < 32) {
         __threadfence();
         if (TPIN) fold2_warp((tdig_t *)rv, lim, M, b, d, n, k, err);
         else fold2_warp((uint64_t *)rv, lim, M, b, d, n, k, err);
     }
+}
+
+
+// 5 blocks an SM: 240 on a 5070, one wave to n = 5M. sm_75 has at most 1024 threads an SM, so
+// 5 blocks of 256 cannot fit; ptxas dropped the hint there with a warning, so it gets none.
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
+#define RED_BOUNDS __launch_bounds__(RED_N)
+#else
+#define RED_BOUNDS __launch_bounds__(RED_N, 5)
+#endif
+template <bool TPIN, int NP>
+__global__ void RED_BOUNDS
+    k_reduce(const uint32_t *w, const uint64_t *zc, uint32_t P, uint32_t M, uint32_t d, int64_t k,
+             uint32_t b, void *rv, uint32_t lim, uint64_t n, uint32_t inv, uint32_t invs,
+             int64_t *bcar, unsigned *flags, unsigned long long *ctr, int *err) {
+    static_assert(NP - 1 <= RED_H, "pieces reach past the digits loaded below the block");
+    __shared__ int64_t zl[RS(RED_H + RED_T)], zh[RS(RED_H + RED_T)], wc[RED_N / 32];
+    __shared__ unsigned long long tk;
+    __shared__ bool last;
+    const uint32_t t = threadIdx.x, nb = gridDim.x;
+    if (t == 0) tk = atomicAdd(&ctr[0], 1ull);
+    __syncthreads();
+    const uint32_t blk = (uint32_t)(tk % nb);
+    const unsigned gen = (unsigned)(tk / nb) + 1;
+    const size_t base = (size_t)blk * RED_T;
+
+    // z_lo = z_j (j < M) and z_hi = z_(j+M) (j + M < P) for the block's digits, at shared
+    // e = RED_H + digit, and in a last round the RED_H digits below the block: every load is
+    // issued before the first CRT needs one
+    uint32_t a[RED_D + 1][4];
+    bool lo_on[RED_D + 1], hi_on[RED_D + 1];
+#pragma unroll
+    for (int q = 0; q <= RED_D; q++) {
+        bool on = q < RED_D || (t < RED_H && blk > 0);
+        size_t j = base + (q < RED_D ? t + q * RED_N : t) - (q < RED_D ? 0 : RED_H);
+        lo_on[q] = on && j < M;
+        hi_on[q] = on && j + M < P;
+        if (TPIN) {
+            a[q][0] = lo_on[q] ? w[j] : 0;
+            a[q][1] = lo_on[q] ? w[P + j] : 0;
+            a[q][2] = hi_on[q] ? w[j + M] : 0;
+            a[q][3] = hi_on[q] ? w[P + j + M] : 0;
+        }
+    }
+#pragma unroll
+    for (int q = 0; q <= RED_D; q++) {
+        if (q == RED_D && t >= RED_H) break;
+        size_t j = base + (q < RED_D ? t + q * RED_N : t) - (q < RED_D ? 0 : RED_H);
+        int64_t lo, hi;
+        if (TPIN) {
+            lo = lo_on[q] ? tp_crt(a[q][0], a[q][1], inv, invs) : 0;
+            hi = hi_on[q] ? tp_crt(a[q][2], a[q][3], inv, invs) : 0;
+        } else {
+            lo = lo_on[q] ? (int64_t)zc[j] : 0;
+            hi = hi_on[q] ? (int64_t)zc[j + M] : 0;
+        }
+        uint32_t e = q < RED_D ? RED_H + t + q * RED_N : t;
+        zl[RS(e)] = lo;
+        zh[RS(e)] = hi;
+    }
+    __syncthreads();
+
+    // This thread's RED_D digits from the z at them and the NP - 1 below, each cut into pieces
+    // once; u[RED_D..] are the digits above, which only the block's top thread keeps (the check
+    // at lim). Then carried.
+    constexpr int W = RED_D + NP - 1;
+    const int64_t D2 = 1ll << d;
+    int64_t bias = 0;
+#pragma unroll
+    for (int i = 0; i < NP - 2; i++) bias += 1ll << (i * b + b - 1);
+    const uint32_t m0 = RED_H + t * RED_D - (NP - 1);
+    int64_t u[W];
+#pragma unroll
+    for (int i = 0; i < W; i++) u[i] = 0;
+#pragma unroll
+    for (int v = 0; v < W; v++) {
+        int64_t pl[NP], ph[NP];
+        red_pieces<NP>(zl[RS(m0 + v)], b, bias, pl);
+        red_pieces<NP>(zh[RS(m0 + v)], b, bias, ph);
+#pragma unroll
+        for (int i = 0; i < NP; i++) {
+            int o = v - (NP - 1) + i;
+            if (o >= 0) u[o] += k * pl[i] + D2 * ph[i];
+        }
+    }
+    red_finish<TPIN, W>(u, wc, &last, blk, gen, M, d, k, b, rv, lim, n, bcar, flags, ctr, err);
+}
+
+// The two-prime inverse top group (with the radix stage where R > 1) and the CRT in one kernel.
+// A block does its C columns for both primes, half its threads each, and leaves both results in
+// shared memory; then every thread combines its coefficients, cuts each into 3 balanced b-bit
+// pieces (b >= 20) and adds piece i to the coefficient's digit + i. That leaves one 32-bit
+// "relaxed" digit a point, |s| <= 3*2^(b-1) + 3, in place of two residues; the pieces that pass
+// the top of a run of C columns go to sp[run] for the next run's first two digits. Half the
+// traffic between this pass and the reduction, which then needs no CRT.
+template <int G, int C, int R>
+__global__ void __launch_bounds__(2 * (1 << (G - 4)) * C * R)
+    k_tp_inv_crt(uint32_t *w, int2 *sp, uint32_t P, const uint2 *ti, uint32_t tl, tp_pow2 cwi,
+                 uint32_t S, tp_pow2 rti, tp_rdft Wi, uint32_t b, uint32_t inv, uint32_t invs) {
+    constexpr int N = 1 << G, SHW = tp_words<C>(N * C), T = (N / 16) * C * R, RW = 2 * T / C;
+    static_assert(T % 32 == 0, "a warp works on one prime");
+    extern __shared__ uint32_t smt[];
+    const int tid = threadIdx.x;
+    if (tid < T)
+        tp_body<G, C, R, true, true>(smt, w, NULL, P, NULL, ti, tl, cwi, cwi, NULL, S, 1, 0, rti, rti,
+                                     Wi, Wi, 0, tid);
+    else
+        tp_body<G, C, R, true, true>(smt + R * SHW, w, NULL, P, NULL, ti, tl, cwi, cwi, NULL, S, 1, 0,
+                                     rti, rti, Wi, Wi, 1, tid - T);
+    __syncthreads();
+    const int c = tid % C;
+    const int64_t bias = 1ll << (b - 1);
+#pragma unroll
+    for (int it = 0; it < 8; it++) {
+        const int rt = tid / C + it * RW, sl = rt / N, row = rt % N;  // R*N rows in all
+        const int e = sl * SHW + tp_si<C>(row * C + c);
+        int64_t p[3];
+        red_pieces<3>(tp_crt(smt[e], smt[R * SHW + e], inv, invs), b, bias, p);
+        const int p1 = (int)p[1], p2 = (int)p[2];
+        const int a1 = __shfl_up_sync(~0u, p1, 1, C), a2 = __shfl_up_sync(~0u, p2, 2, C);
+        const int b2 = __shfl_up_sync(~0u, p2, 1, C);
+        const size_t j = (size_t)rt * S + (size_t)blockIdx.x * C + c;
+        w[j] = (uint32_t)((int)p[0] + (c >= 1 ? a1 : 0) + (c >= 2 ? a2 : 0));
+        if (c == C - 1) sp[j / C] = make_int2(p1 + b2, p2);
+    }
+}
+
+// k_reduce for k_tp_inv_crt's relaxed digits v (runs of 2^lc columns): r = k*Lo + 2^d*H digit by
+// digit, which holds however the product is split into digits, then red_finish. |v| < 2^(b+1), so
+// a sum is below 2^(b+1)*(2^30 + 2^d) < 2^60.
+__device__ __forceinline__ int relaxed(const int *s, const int2 *sp, uint32_t lc, size_t j, bool on) {
+    if (!on) return 0;
+    int v = s[j];
+    const uint32_t off = j & ((1u << lc) - 1);
+    if (off < 2 && j >> lc) {
+        const int2 x = sp[(j >> lc) - 1];
+        v += off ? x.y : x.x;
+    }
+    return v;
+}
+#ifndef RELAX_BLOCKS
+#define RELAX_BLOCKS 5
+#endif
+__global__ void __launch_bounds__(RED_N, RELAX_BLOCKS)
+    k_reduce_relaxed(const int *s, const int2 *sp, uint32_t lc, uint32_t P, uint32_t M, uint32_t d,
+                     int64_t k, uint32_t b, void *rv, uint32_t lim, uint64_t n, int64_t *bcar,
+                     unsigned *flags, unsigned long long *ctr, int *err) {
+    __shared__ int64_t wc[RED_N / 32];
+    __shared__ unsigned long long tk;
+    __shared__ bool last;
+    const uint32_t t = threadIdx.x, nb = gridDim.x;
+    if (t == 0) tk = atomicAdd(&ctr[0], 1ull);
+    __syncthreads();
+    const uint32_t blk = (uint32_t)(tk % nb);
+    const unsigned gen = (unsigned)(tk / nb) + 1;
+    const size_t base = (size_t)blk * RED_T;
+    int lo[RED_D], hi[RED_D];
+#if RELAX_SH
+    // loads in rows of 256 consecutive digits, turned to 4 consecutive a thread in shared memory
+    __shared__ int64_t us[RS(RED_T)];
+#pragma unroll
+    for (int q = 0; q < RED_D; q++) {
+        const size_t j = base + t + q * RED_N;
+        lo[q] = relaxed(s, sp, lc, j, j < M);
+        hi[q] = relaxed(s, sp, lc, j + M, j + M < P);
+    }
+#pragma unroll
+    for (int q = 0; q < RED_D; q++) us[RS(t + q * RED_N)] = k * lo[q] + ((int64_t)hi[q] << d);
+    __syncthreads();
+#else
+#pragma unroll
+    for (int q = 0; q < RED_D; q++) {
+        const size_t j = base + t * RED_D + q;
+        lo[q] = relaxed(s, sp, lc, j, j < M);
+        hi[q] = relaxed(s, sp, lc, j + M, j + M < P);
+    }
+#endif
+    int64_t u[RED_D + 2];
+#pragma unroll
+    for (int q = 0; q < RED_D; q++)
+#if RELAX_SH
+        u[q] = us[RS(t * RED_D + q)];
+#else
+        u[q] = k * lo[q] + ((int64_t)hi[q] << d);
+#endif
+    u[RED_D] = u[RED_D + 1] = 0;
+    if (t == RED_N - 1 && base + RED_T >= lim) {  // the two digits above lim must come to 0
+        for (int q = 0; q < 2; q++) {
+            const size_t j = base + RED_T + q + M;
+            u[RED_D + q] = (int64_t)relaxed(s, sp, lc, j, j < P) << d;
+        }
+    }
+    red_finish<true, RED_D + 2>(u, wc, &last, blk, gen, M, d, k, b, rv, lim, n, bcar, flags, ctr, err);
 }
 
 // ---- backend state ------------------------------------------------------------------------------
@@ -920,6 +1042,7 @@ typedef struct {
     uint32_t graph_n;  // squarings a graph in kite_square_n (KITE_CUDA_GRAPH_N, see graph_default)
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
     int tp;
+    int crtc;   // k_tp_inv_crt's columns a block, or 0: separate inverse top group and CRT
     int roots;  // the top group and radix stage build their twiddles from one root a column (RT)
     int tfuse;  // the radix (3 or 5) fused into the top group's kernel (k_tp), or 0
     uint32_t *wk, *wk2;                    // planar residues: the transform, a multiplier's
@@ -963,6 +1086,7 @@ static uint32_t env_u32(const char *name, uint32_t def) {
 }
 
 static void launch_up(const cuda_state *st, uint64_t *x, int mode, int flags, int prepare = 0);
+static bool tp_inv_crt(const cuda_state *st, uint32_t *w, int C, bool ask);
 static uint32_t graph_default(void);
 static int graph_mode(const cuda_state *st);
 
@@ -1595,6 +1719,12 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
         if (st->logm - G0 > 9) G0 = st->logm - 9;
         st->G0 = G0;
         tp_setup(st);
+        // KITE_CUDA_CRTC: 16 or 32 columns a block for k_tp_inv_crt, 0 for the separate kernels
+        uint32_t cc = env_u32("KITE_CUDA_CRTC", 0);
+        if (cc && st->roots && st->np == 3 && (st->radix == 1 || st->tfuse)) {
+            if (tp_inv_crt(st, NULL, cc, true)) st->crtc = cc;
+            else if (tp_inv_crt(st, NULL, 48 - cc, true)) st->crtc = 48 - cc;
+        }
     } else if (gold_setup(st)) {
         return -1;
     }
@@ -1964,7 +2094,11 @@ static void reduce_product(kite_ctx *ctx, kite_num *x) {
     cuda_state *st = ST(ctx);
     uint64_t *z = (uint64_t *)x->g;
     uint32_t nb = st->nchw / CARRY_T;
-    switch (st->np) {
+    if (st->crtc)
+        k_reduce_relaxed<<<nb, RED_N, 0, st->s>>>(
+            (const int *)st->wk, (const int2 *)st->wk2, ilog2(st->crtc), st->P, st->M, st->d,
+            (int64_t)ctx->k, st->b, st->r, st->Lw, ctx->n, st->bcar, st->flags, st->rctr, st->err);
+    else switch (st->np) {
     case 3: launch_reduce<3>(ctx, st, z, nb); break;
     case 4: launch_reduce<4>(ctx, st, z, nb); break;
     case 5: launch_reduce<5>(ctx, st, z, nb); break;
@@ -2005,6 +2139,37 @@ static void tp_go_top(const cuda_state *st, uint32_t *w, const tdig_t *dig, int 
         if (st->tfuse == 3) return tp_go<G, C, 3>(st, w, dig, mode);
     }
     tp_go<G, C>(st, w, dig, mode);
+}
+// inverse top group with the CRT (k_tp_inv_crt), both primes in a block; false where the shape has
+// no kernel: 32 columns up to 48 KB of shared memory, else 16
+template <int G, int C, int R>
+static bool tp_crt_go(const cuda_state *st, uint32_t *w, bool ask) {
+    constexpr int N = 1 << G, T = (N / 16) * C * R;
+    if constexpr (T % 32 == 0 && 2 * T <= 1024 && 2 * R * tp_words<C>(N * C) * 4 <= 48 * 1024) {
+        uint32_t S = 1u << st->G0;
+        if (!ask)
+            k_tp_inv_crt<G, C, R><<<S / C, 2 * T, (size_t)2 * R * tp_words<C>(N * C) * 4, st->s>>>(
+                w, (int2 *)st->wk2, st->P, st->tuti, st->tl_up, st->tcwi, S, st->trti, st->trwi, st->b,
+                st->crt_inv, st->crt_invs);
+        return true;
+    }
+    return false;
+}
+template <int G>
+static bool tp_crt_top(const cuda_state *st, uint32_t *w, int C, bool ask) {
+#define CRTGO(R) (C == 32 ? tp_crt_go<G, 32, R>(st, w, ask) : tp_crt_go<G, 16, R>(st, w, ask))
+    return st->radix == 5 ? CRTGO(5) : st->radix == 3 ? CRTGO(3) : CRTGO(1);
+#undef CRTGO
+}
+static bool tp_inv_crt(const cuda_state *st, uint32_t *w, int C, bool ask) {
+    switch (st->logm - st->G0) {
+    case 4: return tp_crt_top<4>(st, w, C, ask);
+    case 5: return tp_crt_top<5>(st, w, C, ask);
+    case 6: return tp_crt_top<6>(st, w, C, ask);
+    case 7: return tp_crt_top<7>(st, w, C, ask);
+    case 8: return tp_crt_top<8>(st, w, C, ask);
+    }
+    return false;
 }
 static void tp_low(const cuda_state *st, uint32_t *w, int mode) {
     switch (st->G0) {
@@ -2053,6 +2218,7 @@ static void tp_forward_top(const cuda_state *st, uint32_t *w, const tdig_t *dig)
     tp_top(st, w, dig, 0);
 }
 static void tp_inverse_top(const cuda_state *st, uint32_t *w) {
+    if (st->crtc) return (void)tp_inv_crt(st, w, st->crtc, false);
     tp_top(st, w, NULL, 1);
     if (st->radix > 1 && !st->tfuse) tp_radix_inv(st, w);
 }
@@ -2271,8 +2437,8 @@ static void kbench(kite_ctx *ctx) {
         KB(st->tfuse ? "radix+top fwd" : "top fwd",
            tp_top(st, st->wk, st->radix > 1 && !st->tfuse ? NULL : (const tdig_t *)x, 0));
         KB("low fused", tp_low(st, st->wk, 2));
-        KB(st->tfuse ? "top+radix inv" : "top inv", tp_top(st, st->wk, NULL, 1));
-        if (st->radix > 1 && !st->tfuse) KB("radix inv", tp_radix_inv(st, st->wk));
+        KB(st->crtc ? "inv+crt" : st->tfuse ? "top+radix inv" : "top inv", tp_inverse_top(st, st->wk));
+        
     } else {
         if (st->radix > 1) KB("radix fwd", radix_fwd(st, x));
         KB("groups fwd", fwd_groups(st, x, 0));
@@ -2285,6 +2451,7 @@ static void kbench(kite_ctx *ctx) {
         memset(&t, 0, sizeof t);
         t.g = x;
         CK(cudaMemsetAsync(x, 0, (size_t)st->P * 8, st->s));
+        if (st->tp) CK(cudaMemsetAsync(st->wk2, 0, (size_t)st->P * 8, st->s));
         KB("reduce", reduce_product(ctx, &t));
         x = (uint64_t *)t.g;
     }
