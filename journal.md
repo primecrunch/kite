@@ -2884,3 +2884,6 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Now the Mac builds, tests and uploads its package alongside the others, and a separate Ubuntu job writes the checksums and
   publishes. About 5 minutes shorter. A release still needs a Mac runner for the build.
 - The scripts were run locally with `gh` stubbed. The workflow itself first runs at the next tag.
+- The test workflow ran four times on the 0.1.44 code: branch push, pull request, merge to main and tag, each with two
+  Mac jobs. The tag's copy was queued for the same runners as the release. Now it runs on pull requests, and on
+  main only if no pull request run has passed on the same git tree. A branch without a pull request gets no CI.
