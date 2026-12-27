@@ -2929,3 +2929,10 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Estimated reach: up to 57% of n from 600k to 12M. Table and checks in docs/cuda-todo.md section 10.
 - Blog angle: a third prime means half as much work again for every point, and it is still faster, because the digits
   get so much bigger that far fewer points are needed. The counters came first: they showed the card was limited by arithmetic and power, not memory.
+
+## 2026-12-27 20:20 UTC: three primes on a 4090, 5090 and 2080 Ti, and choosing by several tests at once
+- From 4.4M to 11M: 4090 +31 to +36%, 5090 +17 to +28%, 2080 Ti +30 to +36%. At 600k and 1.15M the 4090 loses 11% and 4%.
+- One-test timing tied on the 5090 at 4.4M where several tests differ by 17%. The tests-at-once sweep now decides; right in all 15 cases tried.
+- 36 reference residues from primecrunch's database, nearly all from gwnum on CPUs and 28 proof-checked, all match with three primes.
+- Two hosts never started properly and two offers were gone before we rented: take offers from a fresh list.
+- Blog angle: benchmark the way the thing is used. One test on a big GPU measured the wrong thing, and called a 17% gain a tie.

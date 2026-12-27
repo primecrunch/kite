@@ -871,8 +871,29 @@ arithmetic and power, not memory.
    Checked: CUDA ctest with `KITE_CUDA_FIELD=tp3`, 6/6 (headroom_cuda is about two primes, and
    passes as usual); RES64 equal to two primes' for k = 7 to 1073741789, n = 200,001 to 610,000,
    radix 1, 3 and 5 forced, `KITE_CUDA_FUSE=0`, G0 = 8; known values at 600k and 1M. The first version also matched at 1,927,280.
-   **Needs:** a 4090, a 5090 and an older card, at several sizes; long tests at 4.4M and up; a
-   Windows build.
+   Other cards (rented, release toolchain, kite choosing graphs, best of two mirrored runs, thousand
+   squarings a second, 0.1.46 then three primes):
+
+   | n | RTX 4090 | RTX 5090 | RTX 2080 Ti |
+   | --- | --- | --- | --- |
+   | 600,000 | 376.5, 334.4 (-11%) | 407.1, 418.9 (+3%) | 129.6, 129.9 (0%) |
+   | 1,150,000 | 265.8, 253.9 (-4%) | 323.6, 320.8 (-1%) | 74.1, 82.4 (+11%) |
+   | 3,200,000 | 98.0, 121.5 (+24%) | 147.0, 151.7 (+3%) | 28.3, 29.6 (+4%) |
+   | 4,400,000 | 73.9, 96.6 (+31%) | 103.0, 120.5 (+17%) | 16.7, 22.7 (+36%) |
+   | 8,600,000 | 34.7, 46.0 (+32%) | 46.0, 58.9 (+28%) | 8.1, 10.5 (+30%) |
+   | 11,000,000 | 22.0, 29.8 (+36%) | 33.3, 42.7 (+28%) | 5.9, 7.7 (+31%) |
+
+   **The choice.** One test alone does not fill a large card: on the 5090 at 4.4M it timed both at
+   28.7 us, so kite kept two primes and lost the 17%. `kite_cuda_best_tests` now sweeps the counts for
+   both and the better rate decides (`tests-at-once` in cuda_field.txt); `cuda_init`'s one-test timing
+   only says which goes first, or decides where the tests at once are never asked for. It chose the
+   faster at 600k, 1.15M, 3.2M, 4.4M and 10M on all three cards. A new size takes 20 to 42 s to
+   measure, once.
+   **Checked:** the 36 residues in tests/reference_residues.txt (primecrunch's, n = 600k to 10M), with
+   `KITE_CUDA_FIELD=tp3` through `tools/check-residues.sh`, half on the 4090 and half on the 5090; on the 2080 Ti
+   600k, 1M and 4,400,006 (against two primes); the CUDA ctests, known residues with two and with three. No residue
+   check above 10M: primecrunch has no composite Fermat residues there yet.
+   **Needs:** a Windows build; the same choice check from primecrunch's client.
 2. [ ] **A radix-7 stage** would shorten the two-prime transform for 18% of n from 600k to 12M, 2.3%
    on average (counted, not built). Worth recounting on top of item 1.
 
