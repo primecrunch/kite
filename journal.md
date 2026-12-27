@@ -2866,6 +2866,14 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - PRPS's deferred carry was not tried: it relies on carries stopping early, which fails on real primes.
 - 5*2^17 (n just above 5.5M), 25% slower than its neighbour since the 24 December check, gains 5.4%, so most of that
   step remains.
-- Still to do before a release: time it on a 4090 or 5090.
+- Timed on a rented 5090 the same day: entry below.
 - Blog angle: two changes that each made the program slower, and made it up to 12% faster together. Testing them one at
   a time would have thrown both away.
+
+## 2026-12-27 15:00 UTC: computed twiddles on a rented RTX 5090
+- `cuda-root-twiddles` against 0.1.43, release toolchain, best tests at once: +9.5% at n = 600k, +14.9% at 1.287M,
+  +15.5% at 2.2M, +8.7% at 3.42M, +17% at 5.5M (graphs chosen for the new build only there). One test +21 to 39%.
+  Residues match at 600k, 1M and 1.93M. Table in docs/cuda-todo.md 9.1.
+- The middle three are the candidates 3C-714 used to compare PRPS 3.0 with kite: PRPS was 36.5%, 42.4% and 17.8%
+  faster with 7 or 8 at once. That corrects the view from 20 December that several tests at once hide most of the gap.
+  This change would cut it to roughly 19%, 23% and 8% (an estimate: PRPS was not run, and the card was capped at 500 W).

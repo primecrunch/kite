@@ -738,8 +738,24 @@ have half a bit a digit more room.
    Checked: CUDA ctest 7/7; RES64 equal to main's at 200,001, 430,001, 600,000, 860,001, 1M, 3.5M
    and 5.5M, and to the known values at 1,927,265 (D922C4B1858B921A) and 7M (FC13AE955FF45CB9);
    equal with G0 = 8, 9 and 10, `KITE_CUDA_FUSE=0` and both table modes, at 430,001 to 1.4M.
-   **Needs:** a 4090 or 5090, where the top-group gap to PRPS was measured, and a small-L2 card.
-   If they agree, the full and factored tables and the sharing of them (7.1) can be deleted.
+   RTX 5090 (rented 2026-12-27, capped at 500 W, Ryzen 7 7800X3D), the same two builds, `-gpu-tests`,
+   fresh caches, ABBA, graphs chosen by kite; best rate, each the mean of two that agree within 1.1%:
+
+   | candidate | one test | best count |
+   | --- | --- | --- |
+   | 2393*2^600000-1 | 58.6k to 72.2k (+23%) | 369.2k to 404.1k (8, +9.5%) |
+   | 7143*2^1286601-1 | 55.0k to 67.7k (+23%) | 284.0k to 326.4k (8, +14.9%) |
+   | 1225*2^2200001-1 | 47.3k to 60.3k (+28%) | 177.1k to 204.5k (8, +15.5%) |
+   | 1225*2^3420001-1 | 42.7k to 51.8k (+21%) | 141.7k to 154.1k (8 to 7, +8.7%) |
+   | 2393*2^5500000-1 | 32.5k to 45.1k (+39%) | 88.4k to 103.6k (6 to 5, +17%) |
+
+   At 5.5M kite chose graphs for the new build and not for 0.1.43, so that row includes graphs.
+   RES64 there matches at 600k, 1M and 1,927,265 (a CUDA 12.8 build on the instance).
+   3C-714 reports PRPS 3.0 36.5%, 42.4% and 17.8% faster than kite on a 5090 at the middle three, on
+   whole tests with proofs (forum thread 140, comment 933). If that carries over, about 19%, 23% and
+   8% remain; not measured here.
+   **Needs:** a small-L2 card, if one can be had. The full and factored tables, and the sharing of
+   them (7.1), can be deleted if this ships.
 2. [ ] **Pick the transform shape by timing it on the card.** PRPS times its candidate
    `(tile_log, outer radix)` per GPU and caches the winner for 24 h (`.gprps_tuning_cache`).
    kite fixes the shape by rule: G0 = 11, or 12 from logm 20 and at 3 or 5 times 2^18 (`setup` in cuda.cu), and the smallest
