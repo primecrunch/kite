@@ -2908,3 +2908,31 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Its pull request's two Mac jobs were dropped after 15 minutes without a runner. The same tests passed on Andy's Mac
   (25/25) and it was merged on that.
 - A second push to a pull request now cancels the first one's run, which frees its Mac runners.
+
+## 2026-12-27 19:00 UTC: three primes instead of two, a prototype (branch cuda-three-primes)
+- Hardware counters on orca's RTX 5070 (0.1.46, best tests at once, n = 1.93M, 5.5M, 10M): GPU 100% busy, 63 to 64% of
+  instruction slots used, almost no DRAM traffic up to 5.5M, card at its 250 W limit. So the limit is arithmetic and
+  power, and the way on is fewer instructions a squaring.
+- With a third prime (880803841 = 420*2^21 + 1) a digit holds 36 or 37 bits instead of 21 or 22. Counting residues, that is
+  25% less transform work over about 40% of n from 600k to 12M, and 0 to 10% less elsewhere. The carry needs 128 bits.
+- `KITE_CUDA_PRIMES=3` turns it on. Residues equal two primes' at 200,001, 430,001, 860,001, 1M and 1,927,280.
+- Rented 5070 (250 W, release toolchain, graphs off, mirrored order, two runs each), best tests at once against 0.1.46:
+  1.15M +12.8%, 4.4M +16.3%, 8.6M +20.6% (the 25% sizes); 5.5M -12.2%, 10,005,806 -9.5% (6% sizes).
+- The prototype's two-prime path is 4 to 5% slower than 0.1.46, not yet explained; it must be level before any release.
+  Also open: k above 2^23, choosing two or three primes by timing, and a faster carry.
+- Dropped on the way: a radix-7 stage, which would shorten the transform for only 18% of that range, 2.3% on average.
+
+## 2026-12-27 19:25 UTC: three primes, 18 to 31% faster where they fit
+- Second version of the prototype. Adding both halves of the fold in 128 bits before cutting digits brought the carry down to what
+  two primes' costs. RTX 5070 against 0.1.46: 1.15M +18%, 4.4M +24%, 8.6M +29%, 11M +30%, 3.2M +6%; 1.3M, 5.5M and 10M lose 5 to 8%,
+  so two primes stay there. kite times both per card and size. Two primes are level with 0.1.46.
+- Estimated reach: up to 57% of n from 600k to 12M. Table and checks in docs/cuda-todo.md section 10.
+- Blog angle: a third prime means half as much work again for every point, and it is still faster, because the digits
+  get so much bigger that far fewer points are needed. The counters came first: they showed the card was limited by arithmetic and power, not memory.
+
+## 2026-12-27 20:20 UTC: three primes on a 4090, 5090 and 2080 Ti, and choosing by several tests at once
+- From 4.4M to 11M: 4090 +31 to +36%, 5090 +17 to +28%, 2080 Ti +30 to +36%. At 600k and 1.15M the 4090 loses 11% and 4%.
+- One-test timing tied on the 5090 at 4.4M where several tests differ by 17%. The tests-at-once sweep now decides; right in all 15 cases tried.
+- 36 reference residues from primecrunch's database, nearly all from gwnum on CPUs and 28 proof-checked, all match with three primes.
+- Two hosts never started properly and two offers were gone before we rented: take offers from a fresh list.
+- Blog angle: benchmark the way the thing is used. One test on a big GPU measured the wrong thing, and called a 17% gain a tie.

@@ -600,7 +600,7 @@ __device__ void fold2_warp(T *r, uint32_t lim, uint32_t M, uint32_t b, uint32_t 
     const s128 top = {0, 1ll << 26}, bottom = {0, -(1ll << 26)};  // +-2^90
     if (s128_lt(top, t) || s128_lt(t, bottom)) atomicOr(err, 4);
     s128 q = s128_of(0);
-    int64_t w2 = 0;
+    s128 w2 = s128_of(0);
     if (lane == 0) {
         // floor(tv / k): |tv| < 2^118 and k < 2^30 (ctx.c), so three 64-bit divisions of 32-bit
         // steps do it
@@ -620,14 +620,14 @@ __device__ void fold2_warp(T *r, uint32_t lim, uint32_t M, uint32_t b, uint32_t 
             rr += k;
             q = s128_add(q, s128_of(-1));
         }
-        w2 = rr << (n % b);  // rr < k < 2^30 and n mod b < 28: below 2^58
+        w2 = s128_shl(s128_of(rr), n % b);  // past 64 bits with three primes: k < 2^30, b <= 37
     }
     int64_t qh = __shfl_sync(~0u, q.hi, 0), ql = __shfl_sync(~0u, (int64_t)q.lo, 0);
-    int64_t wl = __shfl_sync(~0u, w2, 0);
+    int64_t wh = __shfl_sync(~0u, w2.hi, 0), wl = __shfl_sync(~0u, (int64_t)w2.lo, 0);
     __syncwarp();  // the zeroing above lands before the adds below
     uint32_t K = 120 / b, i = lane & 15;  // pieces per value, within 128 bits with the bias
     if (i >= K) return;
-    s128 val = lane < 16 ? s128{(uint64_t)ql, qh} : s128_of(wl);
+    s128 val = lane < 16 ? s128{(uint64_t)ql, qh} : s128{(uint64_t)wl, wh};
     s128 bias = s128_of(0);  // 2^(b-1) in each of the K digits, so every piece comes out balanced
     for (uint32_t j = 0; j < K; j++) bias = s128_add(bias, s128_shl(s128_of(1), b * j + b - 1));
     s128 u = s128_add(val, bias);
@@ -875,6 +875,8 @@ __global__ void RED_BOUNDS
     }
 }
 
+#include "cuda_tp3.cuh"
+
 // ---- backend state ------------------------------------------------------------------------------
 
 typedef struct {
@@ -919,12 +921,12 @@ typedef struct {
     uint32_t nsqg;
     uint32_t graph_n;  // squarings a graph in kite_square_n (KITE_CUDA_GRAPH_N, see graph_default)
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
-    int tp;
+    int tp;  // 1 two primes, 3 three primes, 0 Goldilocks
     int tfuse;  // the radix (3 or 5) fused into the top group's kernel (k_tp), or 0
     uint32_t *wk, *wk2;                    // planar residues: the transform, a multiplier's
     uint2 *tlt, *tlti, *tut, *tuti;        // level twiddles, low and top group (Shoup pairs)
     uint32_t tl_lo, tl_up;                 // their entries per prime
-    tp_pow2 tcw, tcwi, trt, trti;          // roots of the column and radix twiddles
+    tp_pow2<3> tcw, tcwi, trt, trti;          // roots of the column and radix twiddles
     struct tp_tw_shared *twc;              // the shared copy they are from (NULL: none)
     uint32_t crt_inv, crt_invs;            // p0^-1 mod p1 and its Shoup companion
     // KITE_CUDA_PROF=1: time the phases of each squaring (synchronous, for tuning only)
@@ -935,7 +937,8 @@ typedef struct {
 } cuda_state;
 
 // bytes per digit in x->g: tdig_t for two primes, 64-bit for Goldilocks
-static size_t dig_bytes(const cuda_state *st) { return st->tp ? sizeof(tdig_t) : 8; }
+static size_t dig_bytes(const cuda_state *st) { return st->tp == 1 ? sizeof(tdig_t) : 8; }
+static uint32_t tp_nq(const cuda_state *st) { return st->tp == 3 ? 3 : 2; }  // primes in use
 
 static const char *prof_names[] = {"radix fwd", "groups fwd", "low fused", "groups inv",
                                    "radix inv", "carry+fold", "", ""};
@@ -1037,14 +1040,14 @@ static uint32_t tp_root(uint32_t p) {
 // k_tp level twiddles for a 2^G point column, roots wN[q] per prime, tl entries per prime
 static void tp_level_tables(cudaStream_t s, const uint32_t *wN, uint32_t G, uint2 **tf, uint2 **ti,
                             uint32_t *tl) {
-    const uint32_t ps[2] = {TP_P0, TP_P1};
+    const uint32_t ps[3] = {TP_P0, TP_P1, TP_P2};
     uint32_t N = 1u << G, NL = G % 4 ? G / 4 : G / 4 - 1;
     size_t tot = 0;
     for (uint32_t j = 0; j < NL; j++) tot += N >> (4 * j);
     if (!tot) tot = 1;
     *tl = (uint32_t)tot;
-    uint2 *hf = (uint2 *)calloc(2 * tot, sizeof(uint2)), *hi = (uint2 *)calloc(2 * tot, sizeof(uint2));
-    for (int q = 0; q < 2; q++) {
+    uint2 *hf = (uint2 *)calloc(3 * tot, sizeof(uint2)), *hi = (uint2 *)calloc(3 * tot, sizeof(uint2));
+    for (int q = 0; q < 3; q++) {
         uint32_t p = ps[q];
         size_t off = (size_t)q * tot;
         for (uint32_t j = 0; j < NL; j++) {
@@ -1058,29 +1061,29 @@ static void tp_level_tables(cudaStream_t s, const uint32_t *wN, uint32_t G, uint
             off += L;
         }
     }
-    CK(cudaMalloc(tf, 2 * tot * sizeof(uint2)));
-    CK(cudaMalloc(ti, 2 * tot * sizeof(uint2)));
-    h2d(s, *tf, hf, 2 * tot * sizeof(uint2));
-    h2d(s, *ti, hi, 2 * tot * sizeof(uint2));
+    CK(cudaMalloc(tf, 3 * tot * sizeof(uint2)));
+    CK(cudaMalloc(ti, 3 * tot * sizeof(uint2)));
+    h2d(s, *tf, hf, 3 * tot * sizeof(uint2));
+    h2d(s, *ti, hi, 3 * tot * sizeof(uint2));
     free(hf);
     free(hi);
 }
 
 // tp_pow2: base[q]^col for col < 2^k, and base[q]^(2^k*row) for row < nhi
 static void tp_root_tables(cudaStream_t s, const uint32_t *base, const uint32_t *scale, uint32_t k,
-                           uint32_t nhi, tp_pow2 *T) {
-    const uint32_t ps[2] = {TP_P0, TP_P1};
+                           uint32_t nhi, tp_pow2<3> *T) {
+    const uint32_t ps[3] = {TP_P0, TP_P1, TP_P2};
     memset(T, 0, sizeof *T);
-    uint32_t n = 1u << k, *h = (uint32_t *)malloc((size_t)2 * (n + nhi) * 4), *d;
-    for (int q = 0; q < 2; q++) {
+    uint32_t n = 1u << k, *h = (uint32_t *)malloc((size_t)3 * (n + nhi) * 4), *d;
+    for (int q = 0; q < 3; q++) {
         uint32_t p = ps[q], R = (uint32_t)((1ull << 32) % p), v = R, step = m_pow(base[q], n, p);
         for (uint32_t i = 0; i < n; i++, v = m_mul(v, base[q], p)) h[q * n + i] = v;
         v = R;
-        for (uint32_t i = 0; i < nhi; i++, v = m_mul(v, step, p)) h[2 * n + q * nhi + i] = v;
+        for (uint32_t i = 0; i < nhi; i++, v = m_mul(v, step, p)) h[3 * n + q * nhi + i] = v;
         T->one[q] = m_mul(scale[q], R, p);
     }
-    CK(cudaMalloc(&d, (size_t)2 * (n + nhi) * 4));
-    h2d(s, d, h, (size_t)2 * (n + nhi) * 4);
+    CK(cudaMalloc(&d, (size_t)3 * (n + nhi) * 4));
+    h2d(s, d, h, (size_t)3 * (n + nhi) * 4);
     free(h);
     T->rl = d;
     T->k = k;
@@ -1092,7 +1095,7 @@ static void tp_root_tables(cudaStream_t s, const uint32_t *base, const uint32_t 
 struct tp_tw_shared {
     int dev;
     uint32_t radix, logm, G0;
-    tp_pow2 t[4];  // tcw, tcwi, trt, trti
+    tp_pow2<3> t[4];  // tcw, tcwi, trt, trti
     int refs;
     struct tp_tw_shared *next;
 };
@@ -1101,7 +1104,7 @@ static struct tp_tw_shared *tp_tw_list;
 static pthread_mutex_t tp_const_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t tp_const_devs;  // a bit for each GPU whose c_tp_* are uploaded
 
-static void tp_tw_free(tp_pow2 *t) {
+static void tp_tw_free(tp_pow2<3> *t) {
     for (int i = 0; i < 4; i++) cudaFree((void *)t[i].rl);
 }
 static void tp_tw_release(cuda_state *st) {
@@ -1121,13 +1124,13 @@ static void tp_tw_release(cuda_state *st) {
 
 // Roots and tables for the two-prime transform; G0 already set (low group 2^G0, top 2^(m-G0)).
 static void tp_setup(cuda_state *st) {
-    const uint32_t ps[2] = {TP_P0, TP_P1};
+    const uint32_t ps[3] = {TP_P0, TP_P1, TP_P2};
     uint32_t r = st->radix, P = st->P, Pm = 1u << st->logm, S = 1u << st->G0;
     uint32_t Gu = st->logm - st->G0, Q = 1u << Gu;
-    uint32_t hp[2], hpn[2], hw[2][2][8], hws[2][2][8], wlow[2], wtop[2];
+    uint32_t hp[3], hpn[3], hw[3][2][8], hws[3][2][8], wlow[3], wtop[3];
     tp_rdft hr[2][2] = {};
-    uint32_t bw[4][2], bs[2][2] = {{1, 1}, {1, 1}};  // bases w, w^-1, wP, wP^-1; scales
-    for (int q = 0; q < 2; q++) {
+    uint32_t bw[4][3], bs[2][3] = {{1, 1, 1}, {1, 1, 1}};  // bases w, w^-1, wP, wP^-1; scales
+    for (int q = 0; q < 3; q++) {
         uint32_t p = ps[q], wf = tp_root(p);
         uint32_t wP = m_pow(wf, TP_ORD / P, p), wPi = m_inv(wP, p);
         uint32_t w = m_pow(wP, r, p), wi = m_inv(w, p);
@@ -1209,8 +1212,8 @@ static void tp_setup(cuda_state *st) {
     uint2 ci = m_shoup(m_inv(TP_P0 % TP_P1, TP_P1), TP_P1);
     st->crt_inv = ci.x;
     st->crt_invs = ci.y;
-    CK(cudaMalloc(&st->wk, (size_t)2 * P * 4));
-    CK(cudaMalloc(&st->wk2, (size_t)2 * P * 4));
+    CK(cudaMalloc(&st->wk, (size_t)tp_nq(st) * P * 4));
+    CK(cudaMalloc(&st->wk2, (size_t)tp_nq(st) * P * 4));
     // Fuse the radix stage into the top group where its R slices of shared memory fit in 48 KB
     // (KITE_CUDA_FUSE=0 turns it off): saves two passes over the data a squaring.
     uint32_t C = Gu == 9 ? 16 : 32;
@@ -1355,6 +1358,7 @@ static int gold_setup(cuda_state *st) {
 // k_reduce's pieces for a centred coefficient's bits with its sign: |z| < p0*p1/2 < 2^59, or
 // 2^63; b >= 12, so 3 to 6
 static int red_pieces_for(int tp, uint32_t b) {
+    if (tp == 3) return 4;  // k_reduce3
     int np = (int)(((tp ? 60 : 64) + b - 1) / b);
     return np < 3 ? 3 : np;
 }
@@ -1367,6 +1371,7 @@ static int red_pieces_for(int tp, uint32_t b) {
 // primes; 0.999 for floating-point slack).
 static double size_use(int tp, uint64_t n, int kbits, uint32_t b, uint32_t *M, uint32_t *Ly) {
     double lim = 0.999 * (tp ? (double)TP_P0 * TP_P1 / 2 : (double)P_MOD / 2);
+    if (tp == 3) lim *= TP_P2;
     *M = (uint32_t)((n + b - 1) / b);
     *Ly = *M + 4 + (kbits + b - 1) / b;
     double B = ldexp(1.0, (int)b - 1) + 2;
@@ -1413,7 +1418,7 @@ static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp, uint32_t dr
     st->tp = tp;
     for (;;) {
         uint32_t M = 0, Ly = 0;
-        for (uint32_t b = 28; b >= 12; b--) {
+        for (uint32_t b = st->tp == 3 ? 37 : 28; b >= 12; b--) {
             if (size_use(st->tp, n, kbits, b, &M, &Ly) < 1 || b == 12) {
                 st->b = b;
                 st->M = M;
@@ -1424,6 +1429,10 @@ static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp, uint32_t dr
         uint64_t P = transform_len(st->Ly, &st->radix, &st->logm);
         if (st->tp && st->logm > 21) {
             st->tp = 0;
+            continue;
+        }
+        if (st->tp == 3 && st->b < 32 + drop) {  // k_reduce3's 4 pieces must cover 128 bits
+            st->tp = 1;
             continue;
         }
         int np = red_pieces_for(st->tp, st->b);
@@ -1541,6 +1550,8 @@ static double time_squarings_n(kite_ctx *ctx, int warm, int iters) {
 static double time_squarings(kite_ctx *ctx) { return time_squarings_n(ctx, 30, 100); }
 
 // Field choice cache: one line per GPU and pair of lengths, "<key> <tp|gold> <us> <us>".
+// tp3 too, with a third time, where three primes were timed. Where two primes and three were then
+// timed with several tests at once, a later line decides: "<key> <tp|tp3> <rate> <rate> tests-at-once".
 // $KITE_CUDA_CACHE, else ~/.kite/cuda_field.txt.
 static int cache_path(char *path, size_t len) {
     const char *e = getenv("KITE_CUDA_CACHE"), *home = plat_home();
@@ -1550,23 +1561,30 @@ static int cache_path(char *path, size_t len) {
     plat_mkdir(path);
     return snprintf(path, len, "%s/.kite/cuda_field.txt", home) > 0;
 }
-static int cache_lookup(const char *key) {  // 1 two primes, 0 Goldilocks, -1 absent
+static int field_of(const char *s) { return !strcmp(s, "tp3") ? 3 : !strcmp(s, "tp"); }
+// 1 two primes, 3 three, 0 Goldilocks, -1 absent. *settled: the choice was made by timing several
+// tests at once (field_settle), not one.
+static int cache_lookup(const char *key, int *settled) {
     char path[512], line[512], k[400], v[16];
+    *settled = 0;
     if (!cache_path(path, sizeof path)) return -1;
     FILE *f = fopen(path, "r");
     if (!f) return -1;
     int r = -1;
     while (fgets(line, sizeof line, f))
-        if (sscanf(line, "%399s %15s", k, v) == 2 && !strcmp(k, key)) r = !strcmp(v, "tp");
+        if (sscanf(line, "%399s %15s", k, v) == 2 && !strcmp(k, key)) {
+            r = field_of(v);
+            *settled = strstr(line, " tests-at-once") != NULL;
+        }
     fclose(f);
     return r;
 }
-static void cache_store(const char *key, int tp, double us_tp, double us_gold) {
+static void cache_store(const char *key, int tp, double us_tp, double us_gold, double us_tp3) {
     char path[512];
     if (!cache_path(path, sizeof path)) return;
     FILE *f = fopen(path, "a");  // one short line per append, so concurrent writers interleave whole lines
     if (!f) return;
-    fprintf(f, "%s %s %.2f %.2f\n", key, tp ? "tp" : "gold", us_tp, us_gold);
+    fprintf(f, "%s %s %.2f %.2f %.2f\n", key, tp == 3 ? "tp3" : tp ? "tp" : "gold", us_tp, us_gold, us_tp3);
     fclose(f);
 }
 
@@ -1576,24 +1594,44 @@ static const char *device_name(void) {
     return s ? s : "unknown";
 }
 
-// The field kite_ctx_new uses for ctx's k and n: 1 two primes, 0 Goldilocks, or -1 when it has
-// yet to be measured on this GPU, key being what to cache the choice under. KITE_CUDA_FIELD=tp
-// or gold forces one. No GPU time.
-static int field_choice(const kite_ctx *ctx, char *key, size_t len) {
+// Whether three primes are worth timing against two: only where they take at most 0.92 of
+// the residues. On an RTX 5070 they gained 18 to 31% at 0.75 of them and 6% at 0.90, and lost 5
+// to 7% at 0.94.
+static int three_worth(const cuda_state *two, const cuda_state *three) {
+    return three->tp == 3 && 3.0 * ((uint64_t)three->radix << three->logm) <
+                                 0.92 * 2.0 * ((uint64_t)two->radix << two->logm);
+}
+
+// Set while kite_cuda_best_tests times one field against another: 1 or 3 makes every new context
+// use it; -1 otherwise.
+static int field_force = -1;
+
+// The field kite_ctx_new uses for ctx's k and n: 1 two primes, 3 three, 0 Goldilocks, or -1 when it has
+// yet to be measured on this GPU, key being what to cache the choice under. KITE_CUDA_FIELD=tp,
+// tp3 or gold forces one. *rival: the field several tests at once have yet to be timed against it
+// in, or -1. No GPU time.
+static int field_choice(const kite_ctx *ctx, char *key, size_t len, int *rival) {
+    *rival = -1;
+    if (field_force >= 0) return field_force;
     const char *fe = getenv("KITE_CUDA_FIELD");
-    if (fe && (!strcmp(fe, "gold") || !strcmp(fe, "tp"))) return !strcmp(fe, "tp");
-    cuda_state ts, gs;  // the two candidates' sizes, for the cache key
+    if (fe && (!strcmp(fe, "gold") || !strcmp(fe, "tp") || !strcmp(fe, "tp3"))) return field_of(fe);
+    cuda_state ts, gs, t3;  // the candidates' sizes, for the cache key
     memset(&ts, 0, sizeof ts);
     memset(&gs, 0, sizeof gs);
     choose_size(ctx, &ts, 1, 0);
     if (!ts.tp) return 0;  // too long for two primes
+    memset(&t3, 0, sizeof t3);
     choose_size(ctx, &gs, 0, 0);
+    choose_size(ctx, &t3, 3, 0);
+    int w3 = three_worth(&ts, &t3);
     // kite's version in the key, so a release with different kernels measures again
-    snprintf(key, len, "kite-%s|%s|tp:%u*2^%u|gold:%u*2^%u", KITE_VERSION, device_name(), ts.radix,
-             ts.logm, gs.radix, gs.logm);
+    snprintf(key, len, "kite-%s|%s|tp:%u*2^%u|gold:%u*2^%u|tp3:%u*2^%u", KITE_VERSION, device_name(),
+             ts.radix, ts.logm, gs.radix, gs.logm, w3 ? t3.radix : 0, w3 ? t3.logm : 0);
     for (char *c = key; *c; c++)
         if (*c == ' ') *c = '_';
-    return cache_lookup(key);
+    int settled, f = cache_lookup(key, &settled);
+    if (w3 && f > 0 && !settled) *rival = f == 3 ? 1 : 3;
+    return f;
 }
 
 // Field: both are timed once per GPU and pair of transform lengths, which differ because two
@@ -1610,7 +1648,7 @@ static int cuda_init(kite_ctx *ctx) {
     if (!a) return -1;
     ctx->bk = a;
     char key[400];
-    int choice = field_choice(ctx, key, sizeof key);
+    int rival, choice = field_choice(ctx, key, sizeof key, &rival);
     if (ctx->variant) {
         // A run checking another (kite_opts.variant): odd variants take the other field where
         // both fit, and every two steps a bit off the digit size, so variant v and v + 1 never
@@ -1627,35 +1665,50 @@ static int cuda_init(kite_ctx *ctx) {
     }
     if (choice >= 0) return setup(ctx, a, choice, 0);
     if (setup(ctx, a, 1, 0)) return -1;
-    double us_tp = time_squarings(ctx), us_gold = 0;  // a first reading, to size the timings
-    cuda_state *b = (cuda_state *)calloc(1, sizeof *b);
-    if (!b) return -1;
-    ctx->bk = b;
-    if (setup(ctx, b, 0, 0)) {
-        release(b);
-        free(b);
-        ctx->bk = a;
-        return 0;
+    double us = time_squarings(ctx);  // a first reading, to size the timings
+    // The candidates: two primes, Goldilocks, and three primes where they are worth timing
+    cuda_state *cand[3] = {a, NULL, NULL}, t3;
+    int nc = 1, field[3] = {1, 0, 3};
+    memset(&t3, 0, sizeof t3);
+    choose_size(ctx, &t3, 3, 0);
+    for (int f = 1; f < (three_worth(a, &t3) ? 3 : 2); f++) {
+        cuda_state *b = (cuda_state *)calloc(1, sizeof *b);
+        if (!b) return -1;
+        ctx->bk = b;
+        if (setup(ctx, b, field[f], 0)) {
+            release(b);
+            free(b);
+            continue;
+        }
+        field[nc] = field[f];
+        cand[nc++] = b;
     }
-    // Warm the card for FIELD_WARM_SECS, then time each field twice for about FIELD_SECS, in the
-    // order two primes, Goldilocks, Goldilocks, two primes, keeping the faster of each. Up to
-    // 0.1.23 each had 100 squarings after 30 untimed, about 5 ms at n = 2M on a cold card.
-    int iters = (int)(FIELD_SECS * 1e6 / (us_tp > 1 ? us_tp : 1));
-    if (iters < 100) iters = 100;
     ctx->bk = a;
+    if (nc == 1) return 0;
+    // Warm the card for FIELD_WARM_SECS, then time each field twice for about FIELD_SECS, in
+    // order and back again, keeping the faster of each. Up to 0.1.23 each had 100 squarings after
+    // 30 untimed, about 5 ms at n = 2M on a cold card.
+    int iters = (int)(FIELD_SECS * 1e6 / (us > 1 ? us : 1));
+    if (iters < 100) iters = 100;
     time_squarings_n(ctx, 0, (int)(FIELD_WARM_SECS / FIELD_SECS * iters));
-    double t[4];
-    for (int i = 0; i < 4; i++) {
-        ctx->bk = (i == 0 || i == 3) ? a : b;
-        t[i] = time_squarings_n(ctx, 10, iters);
+    double t[3], by[4] = {0, 0, 0, 0};  // by: indexed by field
+    for (int i = 0; i < 2 * nc; i++) {
+        int c = i < nc ? i : 2 * nc - 1 - i;
+        ctx->bk = cand[c];
+        double v = time_squarings_n(ctx, 10, iters);
+        t[c] = i < nc || v < t[c] ? v : t[c];
+        by[field[c]] = t[c];
     }
-    us_tp = t[0] < t[3] ? t[0] : t[3];
-    us_gold = t[1] < t[2] ? t[1] : t[2];
-    choice = us_tp <= us_gold;
-    cache_store(key, choice, us_tp, us_gold);
-    cuda_state *keep = choice ? a : b, *drop = choice ? b : a;
-    release(drop);
-    free(drop);
+    int win = 0;
+    for (int c = 1; c < nc; c++)
+        if (t[c] < t[win]) win = c;
+    cache_store(key, field[win], by[1], by[0], by[3]);
+    cuda_state *keep = cand[win];
+    for (int c = 0; c < nc; c++)
+        if (c != win) {
+            release(cand[c]);
+            free(cand[c]);
+        }
     ctx->bk = keep;
     return 0;
 }
@@ -1840,7 +1893,10 @@ static void pace(cuda_state *st) {
 
 template <int NP>
 static void launch_reduce(kite_ctx *ctx, cuda_state *st, uint64_t *z, uint32_t nb) {
-    if (st->tp)
+    if (st->tp == 3)
+        k_reduce3<<<nb, RED_N, 0, st->s>>>(st->wk, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r,
+                                           st->Lw, ctx->n, st->bcar, st->flags, st->rctr, st->err);
+    else if (st->tp)
         k_reduce<true, NP><<<nb, RED_N, 0, st->s>>>(
             st->wk, NULL, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r, st->Lw, ctx->n,
             st->crt_inv, st->crt_invs, st->bcar, st->flags, st->rctr, st->err);
@@ -1868,21 +1924,31 @@ static void reduce_product(kite_ctx *ctx, kite_num *x) {
 
 // ---- two-prime transform -------------------------------------------------------------------------
 
+// the roots without the third prime's scale, so two-prime launches carry no more than they need
+static tp_pow2<2> tp_two(const tp_pow2<3> &T) { return {T.rl, T.k, T.nhi, {T.one[0], T.one[1]}}; }
+
 // R > 1: the top group with the radix-R stage fused in (k_tp), one block for each C columns of
 // all R slices
 template <int G, int C, int R = 1>
-static void tp_go(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mode) {
+static void tp_go(const cuda_state *st, uint32_t *w, const void *dig, int mode) {
     constexpr int N = 1 << G;
     uint32_t S = 1u << st->G0;
     size_t sh = (size_t)R * tp_words<C>(N * C) * 4;
-    dim3 grid(C > 1 ? (R > 1 ? 1 : st->radix) * (S / C) : st->P / N, 2);
-    k_tp<G, C, R><<<grid, (N / 16) * C * R, sh, st->s>>>(
-        w, dig, st->P, C > 1 ? st->tut : st->tlt, C > 1 ? st->tuti : st->tlti,
-        C > 1 ? st->tl_up : st->tl_lo, st->tcw, st->tcwi, S, mode, st->Lw, st->trt, st->trti);
+    dim3 grid(C > 1 ? (R > 1 ? 1 : st->radix) * (S / C) : st->P / N, tp_nq(st));
+    const uint2 *tf = C > 1 ? st->tut : st->tlt, *ti = C > 1 ? st->tuti : st->tlti;
+    uint32_t tl = C > 1 ? st->tl_up : st->tl_lo;
+    if (st->tp == 3)
+        k_tp<G, C, R, 3, int64_t><<<grid, (N / 16) * C * R, sh, st->s>>>(
+            w, (const int64_t *)dig, st->P, tf, ti, tl, st->tcw, st->tcwi, S, mode, st->Lw, st->trt,
+            st->trti);
+    else
+        k_tp<G, C, R, 2, tdig_t><<<grid, (N / 16) * C * R, sh, st->s>>>(
+            w, (const tdig_t *)dig, st->P, tf, ti, tl, tp_two(st->tcw), tp_two(st->tcwi), S, mode,
+            st->Lw, tp_two(st->trt), tp_two(st->trti));
 }
 // the top group, with the radix stage fused in where st->tfuse says so
 template <int G, int C>
-static void tp_go_top(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mode) {
+static void tp_go_top(const cuda_state *st, uint32_t *w, const void *dig, int mode) {
     if constexpr ((1 << G) * C * 5 * 17 / 16 * 4 <= 48 * 1024) {
         if (st->tfuse == 5) return tp_go<G, C, 5>(st, w, dig, mode);
     }
@@ -1901,7 +1967,7 @@ static void tp_low(const cuda_state *st, uint32_t *w, int mode) {
     }
 }
 // top group: 32 columns per block (128-byte rows), 16 for 512-point columns
-static void tp_top(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mode) {
+static void tp_top(const cuda_state *st, uint32_t *w, const void *dig, int mode) {
     switch (st->logm - st->G0) {
     case 4: tp_go_top<4, 32>(st, w, dig, mode); break;
     case 5: tp_go_top<5, 32>(st, w, dig, mode); break;
@@ -1911,20 +1977,31 @@ static void tp_top(const cuda_state *st, uint32_t *w, const tdig_t *dig, int mod
     default: tp_go_top<9, 16>(st, w, dig, mode); break;
     }
 }
-static void tp_radix_fwd(const cuda_state *st, uint32_t *w, const tdig_t *dig) {
+static void tp_radix_fwd(const cuda_state *st, uint32_t *w, const void *dig) {
     uint32_t m2 = 1u << st->logm;
-    dim3 g((m2 + 255) / 256, 2);
-    if (st->radix == 3) k_tp_radix_fwd<3><<<g, 256, 0, st->s>>>(w, dig, st->P, m2, st->trt, st->Lw);
-    else k_tp_radix_fwd<5><<<g, 256, 0, st->s>>>(w, dig, st->P, m2, st->trt, st->Lw);
+    dim3 g((m2 + 255) / 256, tp_nq(st));
+#define RF(R, NQ, D, rt) \
+    k_tp_radix_fwd<R, NQ><<<g, 256, 0, st->s>>>(w, (const D *)dig, st->P, m2, rt, st->Lw)
+    if (st->tp == 3) {
+        if (st->radix == 3) RF(3, 3, int64_t, st->trt);
+        else RF(5, 3, int64_t, st->trt);
+    } else if (st->radix == 3) RF(3, 2, tdig_t, tp_two(st->trt));
+    else RF(5, 2, tdig_t, tp_two(st->trt));
+#undef RF
 }
 static void tp_radix_inv(const cuda_state *st, uint32_t *w) {
     uint32_t m2 = 1u << st->logm;
-    dim3 g((m2 + 255) / 256, 2);
-    if (st->radix == 3) k_tp_radix_inv<3><<<g, 256, 0, st->s>>>(w, st->P, m2, st->trti);
-    else k_tp_radix_inv<5><<<g, 256, 0, st->s>>>(w, st->P, m2, st->trti);
+    dim3 g((m2 + 255) / 256, tp_nq(st));
+#define RI(R, NQ, rt) k_tp_radix_inv<R, NQ><<<g, 256, 0, st->s>>>(w, st->P, m2, rt)
+    if (st->tp == 3) {
+        if (st->radix == 3) RI(3, 3, st->trti);
+        else RI(5, 3, st->trti);
+    } else if (st->radix == 3) RI(3, 2, tp_two(st->trti));
+    else RI(5, 2, tp_two(st->trti));
+#undef RI
 }
 // digits -> residues in w, all but the low group (which the caller runs, alone or fused)
-static void tp_forward_top(const cuda_state *st, uint32_t *w, const tdig_t *dig) {
+static void tp_forward_top(const cuda_state *st, uint32_t *w, const void *dig) {
     if (st->radix > 1 && !st->tfuse) {
         tp_radix_fwd(st, w, dig);
         dig = NULL;
@@ -1948,7 +2025,8 @@ static void tp_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
     tp_low(st, st->wk2, 0);
     tp_forward_top(st, st->wk, (const tdig_t *)x->g);
     tp_low(st, st->wk, 0);
-    k_tp_pmul<<<dim3((st->P + 255) / 256, 2), 256, 0, st->s>>>(st->wk, st->wk2, st->P);
+    if (st->tp == 3) k_tp_pmul<3><<<dim3((st->P + 255) / 256, 3), 256, 0, st->s>>>(st->wk, st->wk2, st->P);
+    else k_tp_pmul<2><<<dim3((st->P + 255) / 256, 2), 256, 0, st->s>>>(st->wk, st->wk2, st->P);
     tp_low(st, st->wk, 1);
     tp_inverse_top(st, st->wk);
     reduce_product(ctx, x);
@@ -2099,7 +2177,7 @@ static void cuda_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
 static void cuda_mul_small(kite_ctx *ctx, kite_num *x, int64_t m) {
     cuda_state *st = ST(ctx);
     uint32_t g = (st->Lw + 255) / 256;
-    if (!st->tp) {
+    if (st->tp != 1) {
         k_scale<<<g, 256, 0, st->s>>>((uint64_t *)x->g, (uint64_t *)x->g, st->Ly, st->Lw, m);
         return carry_fold2(ctx, (uint64_t *)x->g);
     }
@@ -2110,7 +2188,7 @@ static void cuda_mul_small(kite_ctx *ctx, kite_num *x, int64_t m) {
 static void addsub(kite_ctx *ctx, kite_num *x, const kite_num *y, int sub) {
     cuda_state *st = ST(ctx);
     uint32_t g = (st->Lw + 255) / 256;
-    if (!st->tp) {
+    if (st->tp != 1) {
         k_addsub<<<g, 256, 0, st->s>>>((const uint64_t *)x->g, (const uint64_t *)y->g, (uint64_t *)x->g,
                                        st->Ly, st->Lw, sub);
         return carry_fold2(ctx, (uint64_t *)x->g);
@@ -2143,9 +2221,9 @@ static void kbench(kite_ctx *ctx) {
         fprintf(stderr, "  %-14s %7.2f us\n", name, ms_ * 1000 / 200);                       \
     } while (0)
     fprintf(stderr, "kite cuda kernels: %s, P = %u*2^%u, b = %u, G0 = %u, groups %u\n",
-            st->tp ? "two primes" : "Goldilocks", st->radix, st->logm, st->b, st->G0, st->ngr);
+            st->tp == 3 ? "three primes" : st->tp ? "two primes" : "Goldilocks", st->radix, st->logm, st->b, st->G0, st->ngr);
     if (st->tp) {
-        CK(cudaMemsetAsync(st->wk, 0, (size_t)st->P * 8, st->s));
+        CK(cudaMemsetAsync(st->wk, 0, (size_t)tp_nq(st) * st->P * 4, st->s));
         if (st->radix > 1 && !st->tfuse) KB("radix fwd", tp_radix_fwd(st, st->wk, (const tdig_t *)x));
         KB(st->tfuse ? "radix+top fwd" : "top fwd",
            tp_top(st, st->wk, st->radix > 1 && !st->tfuse ? NULL : (const tdig_t *)x, 0));
@@ -2225,7 +2303,7 @@ static void cuda_get_value(kite_ctx *ctx, const kite_num *x, uint64_t *v) {
     cuda_state *st = ST(ctx);
     CK(cudaMemcpyAsync(st->hbuf, x->g, (size_t)st->Ly * dig_bytes(st), cudaMemcpyDeviceToHost, st->s));
     check_err(st);  // synchronises the stream
-    if (st->tp)  // widen in place, from the top down so nothing is overwritten before it is read
+    if (st->tp == 1)  // widen in place, from the top down so nothing is overwritten before it is read
         for (uint32_t i = st->Ly; i-- > 0;) st->hbuf[i] = (uint64_t)(int64_t)((const tdig_t *)st->hbuf)[i];
     size_t na = ((size_t)st->Ly * st->b + 64) / 64 + 2;
     uint64_t *p = (uint64_t *)calloc(na, 8), *m = (uint64_t *)calloc(na, 8);
@@ -2262,7 +2340,7 @@ static void cuda_set_value(kite_ctx *ctx, kite_num *x, const uint64_t *v) {
         carry = d >= half;
         st->hbuf[i] = (uint64_t)(carry ? d - 2 * half : d);
     }
-    if (st->tp)  // narrow in place, from the bottom up (b <= 28, so the digits fit)
+    if (st->tp == 1)  // narrow in place, from the bottom up (b <= 28, so the digits fit)
         for (uint32_t i = 0; i < st->P; i++) ((tdig_t *)st->hbuf)[i] = (tdig_t)st->hbuf[i];
     CK(cudaMemcpyAsync(x->g, st->hbuf, (size_t)st->P * dig_bytes(st), cudaMemcpyHostToDevice, st->s));
     CK(cudaStreamSynchronize(st->s));  // hbuf is reused
@@ -2402,7 +2480,7 @@ static int tests_path(char *path, size_t len) {
     return snprintf(path, len, "%s/.kite/cuda_tests.txt", home) > 0;
 }
 static void tests_key(const cuda_state *st, char *key, size_t len) {
-    snprintf(key, len, "kite-%s|%s|%s:%u*2^%u", KITE_VERSION, device_name(), st->tp ? "tp" : "gold",
+    snprintf(key, len, "kite-%s|%s|%s:%u*2^%u", KITE_VERSION, device_name(), st->tp == 3 ? "tp3" : st->tp ? "tp" : "gold",
              st->radix, st->logm);
     for (char *c = key; *c; c++)
         if (*c == ' ') *c = '_';
@@ -2443,8 +2521,8 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
     c.k = k;
     c.n = n;
     char key[400];
-    int field = field_choice(&c, key, sizeof key);
-    if (field < 0) return 0;
+    int rival, field = field_choice(&c, key, sizeof key, &rival);
+    if (field < 0 || rival >= 0) return 0;
     cuda_state st;
     memset(&st, 0, sizeof st);
     choose_size(&c, &st, field, 0);
@@ -2495,29 +2573,14 @@ static double tests_sweep(uint64_t k, uint64_t n, uint64_t iters, double *rate, 
     return top;
 }
 
-extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
-    int best = kite_cuda_known_tests(k, n);
-    if (best > 0) return best;
-    kite_opts o;
-    memset(&o, 0, sizeof o);
-    o.backend = KITE_BACKEND_CUDA;
-    kite_ctx *ctx = kite_ctx_new(k, n, -1, &o);  // measures the field if it has to
-    if (!ctx) return 1;
-    char key[400], path[512];
-    tests_key(ST(ctx), key, sizeof key);
-    best = tests_lookup(key);
-    double us = best > 0 ? 0 : time_squarings(ctx);
-    kite_ctx_free(ctx);
-    if (best > 0) return best;
-    uint64_t iters = (uint64_t)(TESTS_SECS * 1e6 / (us > 1 ? us : 1));  // per count, as one test alone
-    if (iters < 500) iters = 500;
-    conc_rate(k, n, 2, (uint64_t)(TESTS_WARM_SECS / TESTS_SECS * (double)iters) / 2);
-    // Both ways of launching, unless KITE_CUDA_GRAPH fixes one: the platform's default first.
-    const char *ge = getenv("KITE_CUDA_GRAPH");
-    int fixed = ge && *ge, first = fixed ? atoi(ge) != 0 : (int)graph_default();
+// Sweeps the counts for one transform, with graphs and without (mode -1) or one way only (0, 1),
+// and caches the count picked, *best. Returns the best rate; *used is the way it ran.
+static double tests_measure(uint64_t k, uint64_t n, const char *key, uint64_t iters, int mode,
+                            int fixed, int *best, int *used) {
+    int first = mode >= 0 ? mode : (int)graph_default();
     double rate[2][TESTS_MAX + 1] = {{0}}, top[2] = {0, 0};
     int last[2] = {0, 0};
-    for (int m = 0; m < (fixed ? 1 : 2); m++) {
+    for (int m = 0; m < (mode >= 0 ? 1 : 2); m++) {
         int g = m ? !first : first;
         graph_force = g;
         top[g] = tests_sweep(k, n, iters, rate[g], &last[g]);
@@ -2529,19 +2592,67 @@ extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
     // count picked at n = 1M, +14% at 1.93M, level from 4.67M and 2% down at 8M; on the RTX 5070
     // 0.7 to 5% slower. The other mode must win by GRAPH_MARGIN, so noise keeps the default.
     int g = first;
-    if (!fixed && top[!first] > GRAPH_MARGIN * top[first]) g = !first;
-    best = 1;
-    while (best < last[g] && rate[g][best] < 0.97 * top[g]) best++;
+    if (mode < 0 && top[!first] > GRAPH_MARGIN * top[first]) g = !first;
+    *best = 1;
+    while (*best < last[g] && rate[g][*best] < 0.97 * top[g]) ++*best;
+    *used = g;
+    char path[512];
     FILE *f;
     if (tests_path(path, sizeof path) && (f = fopen(path, "a"))) {
         // the graph line first: kite_cuda_known_tests counts a size as known only with both
         if (!fixed) fprintf(f, "%s|graphs %s %.0f %.0f\n", key, g ? "on" : "off", top[0], top[1]);
-        fprintf(f, "%s %d", key, best);
+        fprintf(f, "%s %d", key, *best);
         for (int c = 1; c <= last[g]; c++) fprintf(f, " %.0f", rate[g][c]);
         fprintf(f, "\n");
         fclose(f);
     }
-    return best;
+    return top[g];
+}
+
+// Two primes or three where cuda_init timed both: one test alone does not fill a large card, so
+// its timing can tie or point the wrong way (RTX 5090 at n = 4.4M, 2026-12-27: 28.7 us each for one
+// test, three primes 17% ahead with several). So the rival's counts are swept too, launched the way
+// that suited the first, and the better rate decides.
+extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
+    int best = kite_cuda_known_tests(k, n);
+    if (best > 0) return best;
+    kite_opts o;
+    memset(&o, 0, sizeof o);
+    o.backend = KITE_BACKEND_CUDA;
+    kite_ctx *ctx = kite_ctx_new(k, n, -1, &o);  // measures the field, one test at a time, if it has to
+    if (!ctx) return 1;
+    char key[400], fkey[400], path[512];
+    tests_key(ST(ctx), key, sizeof key);
+    int rival, field = field_choice(ctx, fkey, sizeof fkey, &rival);
+    best = rival >= 0 ? 0 : tests_lookup(key);
+    double us = best > 0 ? 0 : time_squarings(ctx);
+    cuda_state rs;
+    memset(&rs, 0, sizeof rs);
+    if (rival >= 0) choose_size(ctx, &rs, rival, 0);
+    kite_ctx_free(ctx);
+    if (best > 0) return best;
+    uint64_t iters = (uint64_t)(TESTS_SECS * 1e6 / (us > 1 ? us : 1));  // per count, as one test alone
+    if (iters < 500) iters = 500;
+    conc_rate(k, n, 2, (uint64_t)(TESTS_WARM_SECS / TESTS_SECS * (double)iters) / 2);
+    // Both ways of launching, unless KITE_CUDA_GRAPH fixes one: the platform's default first.
+    const char *ge = getenv("KITE_CUDA_GRAPH");
+    int fixed = ge && *ge, g;
+    double top = tests_measure(k, n, key, iters, fixed ? atoi(ge) != 0 : -1, fixed, &best, &g);
+    if (rival < 0) return best;
+    char rkey[400];
+    int rbest, rg;
+    tests_key(&rs, rkey, sizeof rkey);
+    field_force = rival;
+    double rtop = tests_measure(k, n, rkey, iters, g, fixed, &rbest, &rg);
+    field_force = -1;
+    int win = rtop > top ? rival : field;
+    FILE *f = cache_path(path, sizeof path) ? fopen(path, "a") : NULL;
+    if (f) {
+        fprintf(f, "%s %s %.0f %.0f tests-at-once\n", fkey, win == 3 ? "tp3" : "tp",
+                field == 3 ? rtop : top, field == 3 ? top : rtop);
+        fclose(f);
+    }
+    return win == rival ? rbest : best;
 }
 
 extern "C" const kite_backend_ops kite_cuda_ops = {
