@@ -1,0 +1,85 @@
+Model name:                              AMD EPYC 7K62 48-Core Processor
+2304000 100000
+NVIDIA GeForce RTX 5090, 500.00 W, 580.178.04, 100 %
+[100%] Built target kite-prst
+[100%] Built target kite-prst
+-rwxr-xr-x 1 root root 5349736 Dec 28 13:10 /root/new/build/kite-prst
+-rwxr-xr-x 1 root root 5340048 Dec 28 13:10 /root/old/build/kite-prst
+18
+tp3:1*2^15|graphs on 193430 745889
+tp3:1*2^15 18 69643 136196 196184 253679 307331 356620 401827 442763 481599 518314 550556 583082 612630 641108 664746 688452 710766 729809 745889 716636
+tp:1*2^16|graphs on 0 655426
+tp:1*2^16 18 69676 135474 195550 246454 292713 337822 380214 420449 456213 490525 521134 549689 571783 593056 610786 623179 635662 646914 655426 654753
+count 18
+=== old graphs auto
+n=600002 at once=18 tests=36 wall/test=3.503 s  overall 171.3k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   2.245  min   0.072  max  14.559 s
+  to first progress    mean   8.363  min   0.084  max  35.236 s
+  squaring             mean  34.234  min  14.153  max  49.805 s
+  compress and check   mean  14.463  min   1.523  max  39.762 s
+  whole test           mean  59.305  min  33.945  max  90.454 s
+  all squaring         12.4 s    214 W  util  98%
+  some compressing     76.8 s    217 W  util  97%
+  neither              36.8 s    250 W  util  96%
+13:12:57
+=== new graphs auto
+n=600002 at once=18 tests=36 wall/test=4.540 s  overall 132.1k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.441  min   0.007  max   0.887 s
+  to first progress    mean   0.185  min   0.111  max   0.407 s
+  squaring             mean  65.625  min  33.619  max  91.757 s
+  compress and check   mean  10.207  min   2.507  max  13.987 s
+  whole test           mean  76.460  min  47.926  max 101.362 s
+  all squaring        108.2 s    204 W  util  94%
+  some compressing     45.0 s    186 W  util  91%
+  neither              10.2 s    154 W  util  78%
+13:15:43
+", "notes/prst_1178932101.prod.6 75024", "notes/prst_1178932101.prod.7 75024", "notes/prst_1178932101.prod.8 75024", "notes/prst_1178932101.proof.0 2000", "notes/prst_1178932101.proof.512 75024", "points 55970376"], "seconds_a_test": 1.144, "watts": 452.2, "mhz": 2246.1, "util": 93.2, "temp": 66.7}
+
+"ok": true "seconds_a_test": 1.144 "watts": 452.2 
+=== new graphs auto
+[100%] Built target kite-prst
+=== fixed graphs auto
+n=600002 at once=18 tests=54 wall/test=1.857 s  overall 323.1k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.289  min   0.007  max   0.863 s
+  to first progress    mean   0.100  min   0.051  max   0.699 s
+  squaring             mean  14.997  min   8.987  max  24.575 s
+  compress and check   mean  14.097  min   1.590  max  59.201 s
+  whole test           mean  29.484  min  10.645  max  75.104 s
+  all squaring         14.4 s    491 W  util 100%
+  some compressing     75.2 s    312 W  util  94%
+  neither              10.6 s    129 W  util  85%
+13:22:43
+=== old graphs auto
+n=600002 at once=18 tests=36 wall/test=3.466 s  overall 173.1k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   1.683  min   0.038  max  14.164 s
+  to first progress    mean   6.658  min   0.132  max  36.598 s
+  squaring             mean  33.598  min  14.867  max  57.407 s
+  compress and check   mean  17.147  min   1.532  max  35.509 s
+  whole test           mean  59.086  min  31.830  max  91.343 s
+  all squaring          4.0 s    241 W  util  99%
+  some compressing     83.2 s    218 W  util  98%
+  neither              37.4 s    252 W  util  94%
+13:24:50
+=== fixed graphs auto
+n=600002 at once=18 tests=54 wall/test=1.686 s  overall 355.9k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.263  min   0.005  max   0.786 s
+  to first progress    mean   0.129  min   0.050  max   0.438 s
+  squaring             mean  15.417  min   9.117  max  24.850 s
+  compress and check   mean  11.141  min   1.590  max  36.256 s
+  whole test           mean  26.951  min  10.779  max  52.659 s
+  all squaring         28.8 s    489 W  util  98%
+  some compressing     52.4 s    293 W  util  94%
+  neither               9.8 s    143 W  util  85%
+13:26:23
+=== fixed graphs 0
+n=600002 at once=18 tests=36 wall/test=4.863 s  overall 123.4k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.414  min   0.007  max   0.835 s
+  to first progress    mean   6.395  min   0.062  max  30.650 s
+  squaring             mean  63.528  min  12.581  max  76.721 s
+  compress and check   mean   9.225  min   1.559  max  88.847 s
+  whole test           mean  79.563  min  14.215  max 160.834 s
+  all squaring         35.6 s    204 W  util  95%
+  some compressing     95.4 s    189 W  util  93%
+  neither              44.0 s    186 W  util  88%
+13:29:20
+STAGE-FIX-DONE

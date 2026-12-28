@@ -1,0 +1,35 @@
+Mon 28 Dec 12:23:41 UTC 2026
+seed 1798460821, graphs on: 70 tests of 35 candidates, 12 at once, 114 s, 2 failed
+8191*2^25000-1: exit 0, none, expected D45538E6F07266C6
+Using CUDA FFT length 1728.
+Fermat probabilistic test of 8191*2^25000-1, a = 3, complexity = 25158.
+8191*2^25000-1 is not prime, divisible by 3.
+
+8191*2^25000-1: exit 0, none, expected D45538E6F07266C6
+Using CUDA FFT length 1728.
+Fermat probabilistic test of 8191*2^25000-1, a = 3, complexity = 25158.
+8191*2^25000-1 is not prime, divisible by 3.
+
+1900002 kq tp:3*2^16 best 4: 45.4 70.0 81.4 87.9 89.3 89.4 88.8
+1900002 ky tp:3*2^16 best 4: 45.1 69.7 81.1 87.5 89.3 89.4 89.1
+1900002 ky tp:3*2^16 best 4: 45.0 69.5 82.6 87.3 89.0 89.2 89.1
+1900002 kq tp:3*2^16 best 4: 45.5 69.4 81.0 87.3 89.0 89.2 88.3
+5520152 kq tp3:5*2^16 best 2: 24.6 31.6 32.3 32.0 31.4
+5520152 kq tp:5*2^17 best 2: 19.7 24.9 24.8 24.4
+5520152 ky tp3:5*2^16 best 2: 24.5 31.4 32.2 31.7 31.4
+5520152 ky tp3:5*2^16 best 2: 24.5 31.5 32.2 31.8 31.3
+5520152 kq tp3:5*2^16 best 2: 24.5 31.4 32.2 31.8 31.4
+Test project ~/tmp/ky/build
+1/7 Test #27: llr_prime_3_26459_cuda ...........   Passed    5.66 sec
+2/7 Test #26: tail_fault_cuda ..................   Passed    6.36 sec
+3/7 Test #29: llr_composite_9357_20000_cuda ....   Passed    6.83 sec
+4/7 Test #25: gerbicz_fault_cuda ...............   Passed    7.44 sec
+5/7 Test #23: gmp_cuda_backend .................   Passed    7.71 sec
+6/7 Test #28: headroom_cuda ....................   Passed  104.34 sec
+7/7 Test #24: known_residues_cuda ..............   Passed  161.26 sec
+
+100% tests passed, 0 tests failed out of 7
+
+Total Test time (real) = 161.27 sec
+crunch: 78443
+Mon 28 Dec 12:33:23 UTC 2026

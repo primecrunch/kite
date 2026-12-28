@@ -400,6 +400,8 @@ fail:
     return NULL;
 }
 
+void kite_ctx_distrust(kite_ctx *ctx) { ctx->suspect = 1; }
+
 void kite_ctx_free(kite_ctx *ctx) {
     if (!ctx) return;
     if (ctx->ops && ctx->bk) ctx->ops->free(ctx);

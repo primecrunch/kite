@@ -1,0 +1,19 @@
+Mon 28 Dec 12:46:40 UTC 2026
+kq: seed 7, graphs off: 30 tests of 30 candidates, 12 at once, 50 s, 0 failed
+ky: seed 7, graphs off: 30 tests of 30 candidates, 12 at once, 49 s, 0 failed
+kz: seed 7, graphs off: 30 tests of 30 candidates, 12 at once, 49 s, 0 failed
+kz: seed 7, graphs off: 30 tests of 30 candidates, 12 at once, 49 s, 0 failed
+kq: seed 7, graphs off: 30 tests of 30 candidates, 12 at once, 50 s, 0 failed
+kq: seed 7, graphs on: 30 tests of 30 candidates, 12 at once, 71 s, 0 failed
+ky: seed 7, graphs on: 30 tests of 30 candidates, 12 at once, 51 s, 0 failed
+kz: seed 7, graphs on: 30 tests of 30 candidates, 12 at once, 53 s, 0 failed
+kz: seed 7, graphs on: 30 tests of 30 candidates, 12 at once, 51 s, 0 failed
+kq: seed 7, graphs on: 30 tests of 30 candidates, 12 at once, 72 s, 0 failed
+=== kz, graphs 1, 600k
+n=600002 at once=16 tests=32 wall/test=2.142 s  overall 280.2k sq/s  residues {'C547FB3A70083532'}
+=== kz, graphs 1, 600k
+n=600002 at once=16 tests=32 wall/test=2.308 s  overall 259.9k sq/s  residues {'C547FB3A70083532'}
+crunch: 83831
+Mon 28 Dec 12:58:25 UTC 2026
+
+[exited with code 0]

@@ -1,0 +1,84 @@
+Mon 28 Dec 12:10:12 UTC 2026
+=== kq, graphs 1
+n=600002 at once=16 tests=32 wall/test=2.693 s  overall 222.8k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   5.461  min   0.051  max  27.503 s
+  squaring             mean  24.700  min   9.327  max  30.658 s
+  compress and check   mean   8.021  min   0.993  max  29.470 s
+  whole test           mean  39.027  min  12.846  max  73.313 s
+  all squaring          1.4 s    222 W  util  99%
+  some compressing     52.2 s    208 W  util  99%
+=== kr, graphs 1
+n=600002 at once=16 tests=32 wall/test=2.330 s  overall 257.5k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   1.323  min   0.051  max  18.587 s
+  squaring             mean  17.115  min   8.946  max  31.518 s
+  compress and check   mean  10.368  min   0.892  max  44.321 s
+  whole test           mean  28.987  min   9.903  max  64.660 s
+  all squaring          0.6 s    237 W  util 100%
+  some compressing     48.8 s    243 W  util 100%
+=== ky, graphs 1
+n=600002 at once=16 tests=32 wall/test=2.005 s  overall 299.2k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   0.086  min   0.050  max   0.276 s
+  squaring             mean  25.330  min  12.519  max  45.985 s
+  compress and check   mean   3.508  min   0.890  max  20.708 s
+  whole test           mean  29.102  min  13.482  max  50.682 s
+  all squaring         21.8 s    245 W  util 100%
+  some compressing     35.6 s    246 W  util 100%
+=== ky, graphs 1
+n=600002 at once=16 tests=32 wall/test=2.055 s  overall 292.0k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   0.112  min   0.051  max   0.392 s
+  squaring             mean  26.449  min  15.027  max  45.061 s
+  compress and check   mean   2.969  min   1.018  max   3.882 s
+  whole test           mean  29.682  min  16.130  max  49.628 s
+  all squaring         44.0 s    248 W  util 100%
+  some compressing     15.2 s    243 W  util 100%
+=== kr, graphs 1
+n=600002 at once=16 tests=32 wall/test=2.301 s  overall 260.7k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   3.161  min   0.051  max  17.589 s
+  squaring             mean  18.042  min  11.014  max  36.547 s
+  compress and check   mean   8.347  min   0.906  max  33.203 s
+  whole test           mean  29.725  min  11.984  max  61.642 s
+  all squaring          9.4 s    250 W  util 100%
+  some compressing     37.8 s    246 W  util 100%
+=== kq, graphs 1
+n=600002 at once=16 tests=32 wall/test=2.652 s  overall 226.2k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   6.195  min   0.052  max  24.926 s
+  squaring             mean  23.165  min  10.682  max  31.070 s
+  compress and check   mean   8.720  min   0.970  max  28.831 s
+  whole test           mean  39.017  min  17.993  max  62.478 s
+  all squaring         13.0 s    242 W  util 100%
+  some compressing     51.0 s    209 W  util 100%
+=== kyt, graphs 1
+n=600002 at once=16 tests=32 wall/test=2.177 s  overall 275.6k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   0.106  min   0.051  max   0.462 s
+  squaring             mean  25.428  min   8.501  max  41.224 s
+  compress and check   mean   3.884  min   0.891  max  36.828 s
+  whole test           mean  29.596  min   9.460  max  60.205 s
+  all squaring         21.6 s    246 W  util 100%
+  some compressing     41.4 s    247 W  util 100%
+--
+cudaMalloc                    672 calls     314.5 ms total     0.47 ms mean     20.1 ms max
+cudaMallocHost                 26 calls      16.2 ms total     0.62 ms mean      5.5 ms max
+cudaStreamCreateWithFlags      26 calls    4580.3 ms total   176.17 ms mean    278.6 ms max
+cudaGraphInstantiate          208 calls     186.5 ms total     0.90 ms mean     22.5 ms max
+cudaEventCreateWithFlags       52 calls       1.9 ms total     0.04 ms mean      0.6 ms max
+cudaStreamSynchronize       36025 calls   11410.9 ms total     0.32 ms mean      4.8 ms max
+=== kq, graphs 0
+n=600002 at once=16 tests=32 wall/test=1.768 s  overall 339.3k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   0.156  min   0.052  max   0.682 s
+  squaring             mean  24.756  min  24.427  max  25.882 s
+  compress and check   mean   3.049  min   2.402  max   3.459 s
+  whole test           mean  28.176  min  27.804  max  28.495 s
+  all squaring         48.8 s    247 W  util 100%
+  some compressing      7.0 s    246 W  util 100%
+=== ky, graphs 0
+n=600002 at once=16 tests=32 wall/test=1.741 s  overall 344.7k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   0.067  min   0.050  max   0.080 s
+  squaring             mean  24.724  min  24.554  max  24.862 s
+  compress and check   mean   2.840  min   2.782  max   2.911 s
+  whole test           mean  27.804  min  27.636  max  28.062 s
+  all squaring         49.2 s    247 W  util 100%
+  some compressing      6.2 s    250 W  util 100%
+crunch: 73958
+Mon 28 Dec 12:20:56 UTC 2026
+
+[exited with code 0]

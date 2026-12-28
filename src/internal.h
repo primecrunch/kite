@@ -53,6 +53,7 @@ struct kite_ctx {
     uint64_t op_count;
     const kite_backend_ops *ops;
     void *bk;             // backend private state
+    int suspect;          // a check failed: bk must not serve another context
     size_t num_doubles;   // doubles per kite_num
     int64_t *tmpdig;      // L digits scratch
     // Sum check (NEON): on checked squarings the sum of the inverse FFT's outputs must be

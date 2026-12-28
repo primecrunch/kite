@@ -2958,3 +2958,11 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Timed every allocate, free and create call. Per test at n = 600k: 0.2 s on orca (8 at once), 5.4 s on a rented 5090 (8), 31.4 s there with 17, half the test. Next: keep buffers, streams and graphs between tests.
 - 32 queues showed no clear gain in whole tests on that 5090. One pair of runs said 20% and the repeat took it away: 8 queues gave 4.34 then 3.35 s a test.
 - Blog angle: the squaring rate rose 50% and the finished work didn't. Time the whole job, and run the baseline again at the end.
+
+## 2026-12-28 13:57 UTC: twice the tests on a 5090: memory, streams and graphs kept between tests
+- Rented RTX 5090, n = 600k, whole tests with proofs: 3.50 and 3.47 s a test before, 1.86 and 1.69 after. PRPS 3.0 took 1.14 on the same machine. On orca's 5070, where graphs are off, nothing changes (1.76 and 1.74); with graphs forced on, 2.79 to 1.79.
+- Keeping memory between tests was not enough: on the 5090 that alone made it slower (4.54 s). Launch graphs fit one pair of buffers and real tests keep moving numbers between buffers, so graphs now have a pair of their own.
+- `-gpu-tests` never moves its number, so it said 746k squarings a second while real tests were far below it.
+- 7 CUDA tests pass; 150 mixed-size tests through one host, no failures (tools/check-host.py). Not run on Windows.
+- Next: the proof stage squares one at a time and is 11 to 14 s of each 27 to 29 s test there.
+- Blog angle: the benchmark took a shortcut the real program never takes, and hid a fourfold slowdown.

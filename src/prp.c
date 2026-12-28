@@ -689,6 +689,7 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
         if ((round_fail || failed) && o.checkpoint_unverified) remove(o.checkpoint_unverified);
         if (failed) {
             res->gerbicz_errors++;
+            kite_ctx_distrust(s.ctx);
             if (++consecutive_fail > 5) {
                 rc = -3;
                 goto out;
@@ -819,6 +820,8 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
                 break;
             }
             res->gerbicz_errors++;
+            kite_ctx_distrust(s.ctx);  // either could be the wrong one
+            kite_ctx_distrust(s2.ctx);
         }
         res->careful_ops += s2.careful;
         state_free(&s2);

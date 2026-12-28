@@ -49,6 +49,8 @@ typedef struct {
 // Only c = -1 (Riesel) is supported for now.
 kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o);
 void kite_ctx_free(kite_ctx *ctx);
+// A check of ctx's work failed: nothing it holds on the GPU is kept for a later context.
+void kite_ctx_distrust(kite_ctx *ctx);
 uint32_t kite_fft_len(const kite_ctx *ctx);
 // The length of the transform ctx squares with: kite_fft_len on the CPU backends; on CUDA the NTT
 // length, which the GPU backend chooses itself from k and n (kite_fft_len is then only the CPU

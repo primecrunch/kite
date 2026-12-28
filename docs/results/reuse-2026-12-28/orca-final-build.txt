@@ -1,0 +1,40 @@
+## 13:33:12 1/4 CUDA tests
+Test project ~/tmp/kg/build
+1/7 Test #27: llr_prime_3_26459_cuda ...........   Passed    5.81 sec
+2/7 Test #26: tail_fault_cuda ..................   Passed    6.43 sec
+3/7 Test #29: llr_composite_9357_20000_cuda ....   Passed    7.01 sec
+4/7 Test #25: gerbicz_fault_cuda ...............   Passed    7.59 sec
+5/7 Test #23: gmp_cuda_backend .................   Passed    7.77 sec
+6/7 Test #28: headroom_cuda ....................   Passed  104.13 sec
+7/7 Test #24: known_residues_cuda ..............   Passed  161.55 sec
+
+100% tests passed, 0 tests failed out of 7
+
+Total Test time (real) = 161.56 sec
+## 13:37:42 2/4 whole tests at 600k
+O graphs 0: n=600002 at once=16 tests=32 wall/test=1.759 s  overall 341.0k sq/s  residues {'C547FB3A70083532'}
+O graphs 1: n=600002 at once=16 tests=32 wall/test=2.794 s  overall 214.7k sq/s  residues {'C547FB3A70083532'}
+N graphs 0: n=600002 at once=16 tests=32 wall/test=1.739 s  overall 345.1k sq/s  residues {'C547FB3A70083532'}
+N graphs 1: n=600002 at once=16 tests=32 wall/test=1.785 s  overall 336.1k sq/s  residues {'C547FB3A70083532'}
+## 13:43:48 3/4 mixed sizes
+O seed 7, graphs off: 30 tests of 30 candidates, 12 at once, 75 s, 0 failed
+N seed 7, graphs off: 30 tests of 30 candidates, 12 at once, 49 s, 0 failed
+N seed 7, graphs on: 30 tests of 30 candidates, 12 at once, 49 s, 0 failed
+O seed 7, graphs on: 30 tests of 30 candidates, 12 at once, 73 s, 0 failed
+N seed 101, graphs on: 30 tests of 30 candidates, 12 at once, 50 s, 0 failed
+N seed 202, graphs on: 30 tests of 30 candidates, 12 at once, 49 s, 0 failed
+## 13:49:41 4/4 speeds
+O 9993 1900002: tp:3*2^16|graphs off 89375 89050;tp:3*2^16 4 45444 69868 81369 87786 89218 89375 88611;
+N 9993 1900002: tp:3*2^16|graphs off 89048 89207;tp:3*2^16 4 45056 69498 81102 87235 89048 88963 88923;
+N 9993 1900002: tp:3*2^16|graphs off 89213 89214;tp:3*2^16 4 45021 69196 82028 87353 88912 89213 88901;
+O 9993 1900002: tp:3*2^16|graphs off 89041 89071;tp:3*2^16 4 45464 69563 81787 87359 88783 89041 88258;
+O 1005 5520152: tp3:5*2^16|graphs off 32197 32150;tp3:5*2^16 2 24553 31401 32197 31840 31402;
+N 1005 5520152: tp3:5*2^16|graphs off 32144 32351;tp3:5*2^16 2 24541 31423 32144 31729 31317;
+N 1005 5520152: tp3:5*2^16|graphs off 32128 32143;tp3:5*2^16 2 24511 31423 32128 31731 31280;
+O 1005 5520152: tp3:5*2^16|graphs off 32167 32121;tp3:5*2^16 2 24516 31356 32167 31800 31346;
+## 13:52:19 extra: mixed sizes again
+O seed 7, graphs off: 30 tests of 30 candidates, 12 at once, 51 s, 0 failed
+N seed 7, graphs off: 30 tests of 30 candidates, 12 at once, 49 s, 0 failed
+O seed 7, graphs off: 30 tests of 30 candidates, 12 at once, 50 s, 0 failed
+crunch: 101468
+FINAL-END
