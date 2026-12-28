@@ -1,0 +1,59 @@
+Mon 28 Dec 11:21:13 UTC 2026
+    Start 25: gerbicz_fault_cuda
+    Start 26: tail_fault_cuda
+    Start 27: llr_prime_3_26459_cuda
+    Start 28: headroom_cuda
+    Start 29: llr_composite_9357_20000_cuda
+1/7 Test #27: llr_prime_3_26459_cuda ...........   Passed   28.10 sec
+2/7 Test #29: llr_composite_9357_20000_cuda ....   Passed   32.20 sec
+3/7 Test #25: gerbicz_fault_cuda ...............   Passed   33.96 sec
+4/7 Test #26: tail_fault_cuda ..................   Passed   34.29 sec
+5/7 Test #23: gmp_cuda_backend .................   Passed   44.93 sec
+6/7 Test #28: headroom_cuda ....................   Passed  129.06 sec
+7/7 Test #24: known_residues_cuda ..............   Passed  203.29 sec
+
+100% tests passed, 0 tests failed out of 7
+
+Total Test time (real) = 203.30 sec
+n=600002 at once=8 tests=16 wall/test=2.116 s  overall 283.5k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.152  min   0.003  max   0.305 s
+  to first progress    mean   0.067  min   0.059  max   0.095 s
+  squaring             mean  14.885  min  14.823  max  14.960 s
+  compress and check   mean   1.781  min   1.723  max   1.844 s
+  whole test           mean  16.886  min  16.763  max  17.091 s
+  all squaring         29.6 s    244 W  util  99%
+  some compressing      3.8 s    249 W  util  99%
+  neither               0.4 s     50 W  util   0%
+--
+cudaMalloc                   1866 calls     470.6 ms total     0.25 ms mean     59.2 ms max
+cudaFree                     2676 calls     960.4 ms total     0.36 ms mean     29.0 ms max
+cudaMallocHost                 80 calls      23.5 ms total     0.29 ms mean      8.2 ms max
+cudaFreeHost                   80 calls      18.3 ms total     0.23 ms mean      3.4 ms max
+cudaStreamCreateWithFlags      80 calls    1912.4 ms total    23.91 ms mean    229.0 ms max
+cudaStreamDestroy              80 calls      10.8 ms total     0.13 ms mean      4.3 ms max
+cudaEventCreateWithFlags      160 calls      12.0 ms total     0.08 ms mean      3.7 ms max
+cudaEventDestroy              160 calls      16.1 ms total     0.10 ms mean      3.7 ms max
+cudaStreamSynchronize       18331 calls    3679.1 ms total     0.20 ms mean      3.9 ms max
+n=600002 at once=16 tests=32 wall/test=1.770 s  overall 338.9k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.210  min   0.012  max   0.360 s
+  to first progress    mean   0.119  min   0.053  max   0.377 s
+  squaring             mean  24.813  min  24.654  max  25.526 s
+  compress and check   mean   3.080  min   2.353  max   3.369 s
+  whole test           mean  28.222  min  27.802  max  28.595 s
+  all squaring         48.8 s    247 W  util 100%
+  some compressing      7.0 s    247 W  util 100%
+  neither               0.8 s     98 W  util  25%
+--
+cudaMalloc                   3720 calls   12653.6 ms total     3.40 ms mean    341.2 ms max
+cudaFree                     5328 calls   13901.9 ms total     2.61 ms mean    365.2 ms max
+cudaMallocHost                160 calls     749.8 ms total     4.69 ms mean    230.7 ms max
+cudaFreeHost                  160 calls     161.3 ms total     1.01 ms mean     10.5 ms max
+cudaStreamCreateWithFlags     160 calls    8363.7 ms total    52.27 ms mean    681.7 ms max
+cudaStreamDestroy             160 calls      24.1 ms total     0.15 ms mean      4.9 ms max
+cudaEventCreateWithFlags      320 calls     391.5 ms total     1.22 ms mean    120.6 ms max
+cudaEventDestroy              320 calls     121.0 ms total     0.38 ms mean      8.8 ms max
+cudaStreamSynchronize       36649 calls    9948.9 ms total     0.27 ms mean      3.8 ms max
+crunch: 63655
+Mon 28 Dec 11:28:46 UTC 2026
+
+[exited with code 0]

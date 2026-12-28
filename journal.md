@@ -2953,3 +2953,8 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - CUDA gives a process 8 hardware queues by default, and kite runs every test as a stream in one process, so its speed fell from the ninth test at once. kite now sets `CUDA_DEVICE_MAX_CONNECTIONS=32` before main unless it is already set.
 - orca's RTX 5070: at n = 600k the drop at 9 is gone (334k squarings a second at 8 tests, 415k at 17), and whole tests are 22% faster with 32 queues than with 8 (0.1.47, variable set outside). 1.9M and 5.5M are unchanged (8, 32, 32, 8), and kite picks the same counts there.
 - Not run: Windows, where the variable is set with `_putenv_s`, and whole tests on a larger card.
+
+## 2026-12-28 11:55 UTC: kite's stalls on servers are tests waiting to allocate and free
+- Timed every allocate, free and create call. Per test at n = 600k: 0.2 s on orca (8 at once), 5.4 s on a rented 5090 (8), 31.4 s there with 17, half the test. Next: keep buffers, streams and graphs between tests.
+- 32 queues showed no clear gain in whole tests on that 5090. One pair of runs said 20% and the repeat took it away: 8 queues gave 4.34 then 3.35 s a test.
+- Blog angle: the squaring rate rose 50% and the finished work didn't. Time the whole job, and run the baseline again at the end.
