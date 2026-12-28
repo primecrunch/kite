@@ -1,0 +1,71 @@
+Model name:                              INTEL(R) XEON(R) GOLD 6530
+1536000 100000
+NVIDIA GeForce RTX 5090, 575.00 W, 595.99.02
+[100%] Built target kite-prst
+[100%] Built target kite-prst
+-rwxr-xr-x 1 root root 5358128 Dec 28 16:01 /root/new/build/kite-prst
+-rwxr-xr-x 1 root root 5341280 Dec 28 16:01 /root/old/build/kite-prst
+19
+tp3:1*2^15|graphs on 274531 749812
+tp3:1*2^15 19 69728 135933 194284 248929 300418 348130 392105 435497 472861 508931 541648 573589 603153 630068 654514 674024 697954 715110 732110 749812
+tp:1*2^16|graphs on 0 680744
+tp:1*2^16 19 70574 137450 195733 247267 294927 340485 379743 417324 452477 485700 513721 542888 569109 591736 610034 623576 641634 655483 669978 680744
+count 19
+=== new
+n=600002 at once=19 tests=57 wall/test=1.101 s  overall 545.2k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.195  min   0.005  max   0.595 s
+  to first progress    mean   0.339  min   0.050  max  14.323 s
+  squaring             mean  15.596  min  10.962  max  30.353 s
+  compress and check   mean   2.242  min   1.169  max  15.094 s
+  whole test           mean  18.373  min  12.191  max  32.908 s
+  all squaring         13.2 s    568 W  util 100%
+  some compressing     27.6 s    538 W  util  99%
+  neither              22.0 s    461 W  util  95%
+16:03:32
+=== old
+n=600002 at once=19 tests=57 wall/test=1.346 s  overall 445.7k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.229  min   0.004  max   0.693 s
+  to first progress    mean   1.033  min   0.051  max  13.802 s
+  squaring             mean  14.874  min  12.001  max  15.906 s
+  compress and check   mean   9.163  min   4.143  max  11.731 s
+  whole test           mean  25.300  min  21.533  max  30.814 s
+  all squaring         21.6 s    575 W  util 100%
+  some compressing     40.4 s    368 W  util  96%
+  neither              14.8 s    515 W  util  91%
+16:04:52
+=== old
+n=600002 at once=19 tests=57 wall/test=1.300 s  overall 461.7k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.224  min   0.004  max   0.675 s
+  to first progress    mean   0.442  min   0.050  max  14.376 s
+  squaring             mean  15.425  min  11.584  max  19.950 s
+  compress and check   mean   8.126  min   2.847  max  11.135 s
+  whole test           mean  24.218  min  20.087  max  29.510 s
+  all squaring         21.8 s    575 W  util 100%
+  some compressing     36.8 s    374 W  util  97%
+  neither              15.4 s    520 W  util  92%
+16:06:09
+=== new
+n=600002 at once=19 tests=57 wall/test=1.094 s  overall 548.2k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.221  min   0.003  max   0.672 s
+  to first progress    mean   0.568  min   0.050  max  14.318 s
+  squaring             mean  15.544  min  10.689  max  30.159 s
+  compress and check   mean   2.000  min   1.009  max   2.626 s
+  whole test           mean  18.334  min  11.776  max  32.824 s
+  all squaring         25.2 s    573 W  util 100%
+  some compressing     15.0 s    541 W  util  99%
+  neither              22.2 s    450 W  util  95%
+16:07:15
+=== prps
+"ok": true "seconds_a_test": 1.108 "watts": 522.2 
+=== new
+n=600002 at once=19 tests=57 wall/test=1.114 s  overall 538.7k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.193  min   0.004  max   0.583 s
+  to first progress    mean   0.617  min   0.051  max  13.998 s
+  squaring             mean  15.621  min   9.893  max  29.593 s
+  compress and check   mean   1.998  min   0.954  max   3.917 s
+  whole test           mean  18.430  min  10.910  max  34.769 s
+  all squaring         25.8 s    573 W  util 100%
+  some compressing     15.4 s    525 W  util  98%
+  neither              22.4 s    462 W  util  96%
+16:10:33
+STAGE-ALL-DONE

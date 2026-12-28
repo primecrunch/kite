@@ -151,6 +151,27 @@ int main(int argc, char **argv) {
             kite_num_free(ctx, two);
         }
 
+        // powers y^(hi*2^64 + lo): a proof's lengths, short ones, and one too long for CUDA's graph
+        {
+            uint64_t e[][2] = {{0, rng() | 1ull << 63}, {1, rng()}, {0, rng() >> 31}, {0, 1},
+                               {0, 5}, {1, 0}, {3, ~0ull}, {rng() | 4, rng()}};
+            mpz_t ee;
+            mpz_init(ee);
+            for (size_t i = 0; i < sizeof e / sizeof e[0]; i++) {
+                kite_pow(ctx, x, y, e[i][0], e[i][1]);
+                uint64_t le[2] = {e[i][1], e[i][0]};
+                to_mpz(ee, le, 2);
+                mpz_powm(t, b, ee, N);
+                fails += check(ctx, x, t, "pow", k, n);
+                kite_mul(ctx, x, y);  // the state is left fit for the next operation
+                mpz_mul(t, t, b);
+                mpz_mod(t, t, N);
+                fails += check(ctx, x, t, "pow+mul", k, n);
+            }
+            fails += check(ctx, y, b, "pow leaves y", k, n);
+            mpz_clear(ee);
+        }
+
         // res64 of 3^(2^m)
         kite_set_u64(ctx, x, 3);
         kite_square_n(ctx, x, 30);

@@ -299,13 +299,7 @@ static unsigned __int128 challenge(uint32_t fp, const pp_giant *Y, const pp_gian
 
 // X = X0^e (proof.cpp:538 exp_gw); X and X0 must differ.
 static void power(kite_ctx *ctx, unsigned __int128 e, kite_num *X, const kite_num *X0) {
-    int len = 0;
-    while (len < 128 && (e >> len) > 1) len++;
-    kite_copy(ctx, X, X0);
-    for (int bit = len - 1; bit >= 0; bit--) {
-        kite_square(ctx, X);
-        if ((e >> bit) & 1) kite_mul(ctx, X, X0);
-    }
+    kite_pow(ctx, X, X0, (uint64_t)(e >> 64), (uint64_t)e);
 }
 
 static int roundoff_ok(kite_ctx *ctx) { return kite_max_roundoff(ctx) < 0.40; }

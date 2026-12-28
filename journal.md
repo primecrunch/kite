@@ -2966,3 +2966,11 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - 7 CUDA tests pass; 150 mixed-size tests through one host, no failures (tools/check-host.py). Not run on Windows.
 - Next: the proof stage squares one at a time and is 11 to 14 s of each 27 to 29 s test there.
 - Blog angle: the benchmark took a shortcut the real program never takes, and hid a fourfold slowdown.
+
+## 2026-12-28 16:15 UTC: level with PRPS at n = 600k on a 5090
+- Whole powers now go to the GPU as one launch graph. Rented RTX 5090 (Xeon 6530), whole tests with proofs: 1.35, 1.30 s a test before; 1.10, 1.09, 1.11 after; PRPS 3.0 1.11 on the same machine. The proof stage went from 8 to 9 s a test to 2.
+- On orca's 5070 the gain is within the noise. One pair of runs said 5% and the repeat didn't.
+- The same old build took 1.77 s a test this morning on a different 5090 server. Only compare runs from one machine.
+- Found a crash that is in 0.1.47: tests starting together could load the FFT timing table at once and free it twice. Seen once in about 140 host starts under stress. Fixed with pthread_once; ThreadSanitizer named the line.
+- Not run on Windows.
+- Blog angle: the exponent decides which multiplications a power needs, so every power looked different to the GPU. Doing the same steps every time, and letting the GPU pick the operand, made them all one launch.

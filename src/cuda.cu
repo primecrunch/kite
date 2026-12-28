@@ -921,6 +921,10 @@ typedef struct cuda_state {
     } sqg[8];
     uint32_t nsqg;
     uint64_t *gin, *gout;  // the buffers cuda_square_n's graphs run on
+    // cuda_pow: the transforms of y^0..y^7, the number 1, the exponent, and the power's graph
+    uint32_t *ptab;
+    uint64_t *pone, *pexp;
+    cudaGraphExec_t pgraph;
     uint32_t graph_n;  // squarings a graph in kite_square_n (KITE_CUDA_GRAPH_N, see graph_default)
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
     int tp;  // 1 two primes, 3 three primes, 0 Goldilocks
@@ -1900,6 +1904,9 @@ static void release(cuda_state *st) {
     for (int i = 0; i < st->nspare; i++) pool_put(st->spare[i]);
     pool_put(st->gin);
     pool_put(st->gout);
+    pool_put(st->ptab);
+    pool_put(st->pone);
+    pool_put(st->pexp);
     pool_put(st->r);
     pool_put(st->t2);
     pool_put(st->stw);
@@ -1926,8 +1933,9 @@ static void release(cuda_state *st) {
     pool_put(st->flags);
     pool_put(st->bcar);
     pool_put(st->err);
-    if (st->nsqg) {
+    if (st->nsqg || st->pgraph) {
         driver_turn turn;
+        if (st->pgraph) cudaGraphExecDestroy(st->pgraph);
         for (uint32_t i = 0; i < st->nsqg; i++) cudaGraphExecDestroy(st->sqg[i].g);
     }
     pool_put(st->hbuf);
@@ -1939,7 +1947,8 @@ static void release(cuda_state *st) {
 // arithmetic (probe, test, proof compression), and its launch graphs only fit its own k and n.
 static cuda_state *states;
 static size_t state_bytes(const cuda_state *st) {  // near enough, for the limit
-    return (size_t)st->P * (8 * (4 + st->nspare) + (st->tp ? 8 * tp_nq(st) : 0));
+    return (size_t)st->P * (8 * (4 + st->nspare) + (st->tp ? 8 * tp_nq(st) : 0) +
+                           (st->ptab ? (4 << POW_W) * tp_nq(st) : 0));
 }
 // Takes the oldest state whose turn it is out of the list: the last one past keep bytes, or NULL
 static cuda_state *states_oldest(size_t keep) {
@@ -2449,6 +2458,96 @@ static void cuda_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
     pace(st);
 }
 
+// ---- powers -------------------------------------------------------------------------------------
+
+static void tp_transform(const cuda_state *st, uint32_t *w, const kite_num *x) {
+    tp_forward_top(st, w, (const tdig_t *)x->g);
+    tp_low(st, w, 0);
+}
+static void tp_finish_mul(kite_ctx *ctx, kite_num *x) {  // x from the product of transforms in wk
+    cuda_state *st = ST(ctx);
+    tp_low(st, st->wk, 1);
+    tp_inverse_top(st, st->wk);
+    reduce_product(ctx, x);
+}
+// t = t^pexp, the same launches whatever the exponent: a table of t^0..t^7, then three squarings
+// and a product for every three bits
+static void pow_launch(kite_ctx *ctx, kite_num *t) {
+    cuda_state *st = ST(ctx);
+    size_t entry = (size_t)tp_nq(st) * st->P;
+    dim3 grid((st->P + 255) / 256, tp_nq(st));
+    tp_transform(st, st->ptab + entry, t);
+    for (int i = 2; i < 1 << POW_W; i++) {
+        tp_transform(st, st->wk, t);
+        if (st->tp == 3) k_tp_pmul<3><<<grid, 256, 0, st->s>>>(st->wk, st->ptab + entry, st->P);
+        else k_tp_pmul<2><<<grid, 256, 0, st->s>>>(st->wk, st->ptab + entry, st->P);
+        tp_finish_mul(ctx, t);
+        tp_transform(st, st->ptab + i * entry, t);
+    }
+    CK(cudaMemcpyAsync(t->g, st->pone, (size_t)st->Lw * dig_bytes(st), cudaMemcpyDeviceToDevice, st->s));
+    for (int shift = POW_BITS - POW_W; shift >= 0; shift -= POW_W) {
+        if (shift < POW_BITS - POW_W)
+            for (int i = 0; i < POW_W; i++) tp_square(ctx, t);
+        tp_transform(st, st->wk, t);
+        if (st->tp == 3) k_tp_pmul_pick<3><<<grid, 256, 0, st->s>>>(st->wk, st->ptab, st->pexp, shift, st->P);
+        else k_tp_pmul_pick<2><<<grid, 256, 0, st->s>>>(st->wk, st->ptab, st->pexp, shift, st->P);
+        tp_finish_mul(ctx, t);
+    }
+}
+static int pow_setup(kite_ctx *ctx) {
+    cuda_state *st = ST(ctx);
+    size_t entry = (size_t)tp_nq(st) * st->P;
+    if (!st->gin && gpu_alloc(&st->gin, (size_t)st->P * 8) != cudaSuccess) return -1;
+    if (!st->gout && gpu_alloc(&st->gout, (size_t)st->P * 8) != cudaSuccess) return -1;
+    if (!st->pexp && gpu_alloc(&st->pexp, 16) != cudaSuccess) return -1;
+    if (!st->pone && gpu_alloc(&st->pone, (size_t)st->P * 8) != cudaSuccess) return -1;
+    if (gpu_alloc(&st->ptab, (entry * 4) << POW_W) != cudaSuccess) return -1;
+    kite_num one;
+    memset(&one, 0, sizeof one);
+    one.g = st->pone;
+    CK(cudaMemsetAsync(st->pone, 0, (size_t)st->P * 8, st->s));
+    kite_set_u64(ctx, &one, 1);
+    st->pone = (uint64_t *)one.g;
+    tp_transform(st, st->ptab, &one);
+    return 0;
+}
+// x = y^(hi*2^64 + lo), as one graph where graphs are on. A proof takes about 500 powers, some 50,000
+// operations: launched one kernel at a time they wait behind the graphs of the other tests, and took
+// 8 to 14 s of a 24 to 29 s test at n = 600k on RTX 5090s. The table saves about a seventh of the work.
+static int cuda_pow(kite_ctx *ctx, kite_num *x, const kite_num *y, uint64_t hi, uint64_t lo) {
+    cuda_state *st = ST(ctx);
+    if (!st->tp || st->prof || hi >> (POW_BITS - 64)) return -1;
+    if (!st->ptab && pow_setup(ctx)) return -1;
+    size_t bytes = (size_t)st->Lw * dig_bytes(st);
+    kite_num t;
+    memset(&t, 0, sizeof t);
+    t.g = st->gin;
+    uint64_t *own = st->r;
+    st->r = st->gout;
+    CK(cudaMemcpyAsync(t.g, y->g, bytes, cudaMemcpyDeviceToDevice, st->s));
+    k_pow_exponent<<<1, 1, 0, st->s>>>(st->pexp, hi, lo);
+    if (!st->graph) {
+        pow_launch(ctx, &t);
+    } else {
+        if (!st->pgraph) {
+            cudaGraph_t g;
+            CK(cudaStreamBeginCapture(st->s, cudaStreamCaptureModeThreadLocal));
+            pow_launch(ctx, &t);
+            CK(cudaStreamEndCapture(st->s, &g));
+            driver_turn turn;
+            CK(cudaGraphInstantiate(&st->pgraph, g, 0));
+            CK(cudaGraphDestroy(g));
+        }
+        CK(cudaGraphLaunch(st->pgraph, st->s));
+        t.g = st->gout;  // where an odd number of products leaves it
+    }
+    CK(cudaMemcpyAsync(x->g, t.g, bytes, cudaMemcpyDeviceToDevice, st->s));
+    st->r = own;
+    // a power is about 90 squarings: without graphs, wait as often as they would
+    for (int i = 0; i < (st->graph ? 1 : PACE); i++) pace(st);
+    return 0;
+}
+
 // digit-wise ops end with a carry and fold 2 (no product, so no fold 1)
 static void cuda_mul_small(kite_ctx *ctx, kite_num *x, int64_t m) {
     cuda_state *st = ST(ctx);
@@ -2947,4 +3046,5 @@ extern "C" const kite_backend_ops kite_cuda_ops = {
     cuda_copy,        cuda_add,       cuda_sub,      cuda_get_value, cuda_set_value,
     1,  // exact: the NTT has no round-off
     cuda_square_n,
+    cuda_pow,
 };
