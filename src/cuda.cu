@@ -33,6 +33,7 @@
 // that is read whenever a number comes back to the host; a wrong value is caught by the
 // caller's Gerbicz check like any other error.
 #include <cuda_runtime.h>
+#include <atomic>
 #include <math.h>
 #include <time.h>
 #include <stdint.h>
@@ -879,7 +880,7 @@ __global__ void RED_BOUNDS
 
 // ---- backend state ------------------------------------------------------------------------------
 
-typedef struct {
+typedef struct cuda_state {
     uint32_t b, M, d, Ly, P, nch;
     uint32_t Lw, nchw;  // digits at or above Lw are ignored (Ly and fold 2's reach, rounded up)
     uint32_t radix, logm;  // P = radix * 2^logm, radix 1, 3 or 5
@@ -919,6 +920,7 @@ typedef struct {
         cudaGraphExec_t g;
     } sqg[8];
     uint32_t nsqg;
+    uint64_t *gin, *gout;  // the buffers cuda_square_n's graphs run on
     uint32_t graph_n;  // squarings a graph in kite_square_n (KITE_CUDA_GRAPH_N, see graph_default)
     // two-prime NTT (cuda_tp.cuh), the default where the length allows
     int tp;  // 1 two primes, 3 three primes, 0 Goldilocks
@@ -934,6 +936,14 @@ typedef struct {
     cudaEvent_t ev[8];
     double prof_us[8];
     uint64_t prof_n;
+    // Reuse (state_reuse): digit buffers this context's numbers have given back, and what the state
+    // was set up for, kept 0 for one that is not to be reused
+    void *spare[16];
+    int nspare;
+    int keyed, key_dev, key_field;
+    uint64_t key_k, key_n;
+    uint32_t key_drop;
+    struct cuda_state *next;
 } cuda_state;
 
 // bytes per digit in x->g: tdig_t for two primes, 64-bit for Goldilocks
@@ -960,6 +970,160 @@ static int ilog2(uint64_t v) {
 static uint32_t env_u32(const char *name, uint32_t def) {
     const char *s = getenv(name);
     return s && *s ? (uint32_t)atoi(s) : def;
+}
+
+// ---- buffer pool --------------------------------------------------------------------------------
+
+// Allocating, freeing and creating things on the GPU waits for other tests' work, and a test did
+// about 280 of those calls: on a rented RTX 5090 with 17 tests at once at n = 600k they were half of
+// every test (docs/results/prps-2026-12-28.md). So what a context is done with is kept for the next
+// one: first its whole state (state_reuse), for the contexts one test opens in turn, then its buffers
+// and stream here, for later tests. A buffer comes back only once the work that used it is done.
+typedef struct pool_buf {
+    void *p;
+    size_t size;
+    int dev, host;
+    struct pool_buf *next;
+} pool_buf;
+typedef struct pool_stream {
+    cudaStream_t s;
+    cudaEvent_t ev[2];
+    int dev;
+    struct pool_stream *next;
+} pool_stream;
+// With launch graphs, a call that allocates or creates can wait a long time while other threads keep
+// launching: one cudaMalloc took 26 s beside 15 busy tests (RTX 5070). So a thread about to make one
+// says so, and threads launching graphs hold off until it is done (pace). They have up to 64 graphs
+// queued, so the GPU stays busy.
+static std::atomic<int> driver_waiting;
+struct driver_turn {
+    driver_turn() { driver_waiting++; }
+    ~driver_turn() { driver_waiting--; }
+};
+static void driver_yield(void) {  // at most about 20 ms, so a slow call cannot stop the others
+    for (int i = 0; i < 20 && driver_waiting.load(); i++) plat_sleep_ms(1);
+}
+static pthread_mutex_t pool_lock = PTHREAD_MUTEX_INITIALIZER;
+static pool_buf *pool_live, *pool_idle;  // handed out, and waiting for a taker
+static pool_stream *pool_streams;
+static size_t pool_bytes;  // device bytes in pool_idle
+
+static int this_dev(void) {
+    int dev = 0;
+    cudaGetDevice(&dev);
+    return dev;
+}
+// Rounded up by at most a quarter, so sizes that differ a little with n match. Digit buffers, 1, 3 or
+// 5 times a power of 2, stay exact.
+static size_t pool_size(size_t bytes) {
+    if (bytes <= 512) return 512;
+    size_t step = (size_t)1 << (ilog2(bytes - 1) - 2);
+    return (bytes + step - 1) / step * step;
+}
+// The most device memory kept idle in the pool, and again in states: an eighth of the card
+static size_t pool_limit(void) {
+    static size_t limit[64];  // by GPU; asking the driver each time is another call that can wait
+    int dev = this_dev();
+    size_t avail, total;
+    if (dev < 64 && limit[dev]) return limit[dev];
+    if (cudaMemGetInfo(&avail, &total) != cudaSuccess) return 0;
+    if (dev < 64) limit[dev] = total / 8;
+    return total / 8;
+}
+static void pool_trim(size_t keep) {  // frees idle device buffers until at most keep bytes are left
+    int dev = this_dev();
+    for (;;) {
+        pthread_mutex_lock(&pool_lock);
+        pool_buf **pp = &pool_idle, *e = NULL;
+        while (*pp && ((*pp)->host || (*pp)->dev != dev)) pp = &(*pp)->next;
+        if (pool_bytes > keep && (e = *pp)) {
+            *pp = e->next;
+            pool_bytes -= e->size;
+        }
+        pthread_mutex_unlock(&pool_lock);
+        if (!e) return;
+        driver_turn turn;
+        cudaFree(e->p);
+        free(e);
+    }
+}
+static int states_drop(void);
+static cudaError_t pool_get(void **p, size_t bytes, int host) {
+    int dev = this_dev();
+    size_t size = pool_size(bytes);
+    *p = NULL;
+    pthread_mutex_lock(&pool_lock);
+    pool_buf **pp = &pool_idle, *e;
+    while (*pp && !((*pp)->size == size && (*pp)->dev == dev && (*pp)->host == host)) pp = &(*pp)->next;
+    if ((e = *pp)) {
+        *pp = e->next;
+        if (!host) pool_bytes -= size;
+        e->next = pool_live;
+        pool_live = e;
+        *p = e->p;
+    }
+    pthread_mutex_unlock(&pool_lock);
+    if (e) return cudaSuccess;
+    driver_turn turn;
+    cudaError_t rc = host ? cudaMallocHost(p, size) : cudaMalloc(p, size);
+    while (rc == cudaErrorMemoryAllocation && !host) {  // full: give back what is only being kept
+        int more = states_drop();
+        pool_trim(0);
+        rc = cudaMalloc(p, size);
+        if (!more) break;
+    }
+    if (rc != cudaSuccess) return rc;
+    e = (pool_buf *)malloc(sizeof *e);
+    if (!e) abort();
+    e->p = *p, e->size = size, e->dev = dev, e->host = host;
+    pthread_mutex_lock(&pool_lock);
+    e->next = pool_live;
+    pool_live = e;
+    pthread_mutex_unlock(&pool_lock);
+    return cudaSuccess;
+}
+template <class T> static cudaError_t gpu_alloc(T **p, size_t bytes) { return pool_get((void **)p, bytes, 0); }
+// Give a buffer back. No queued work may still use it.
+static void pool_put(void *p) {
+    if (!p) return;
+    pthread_mutex_lock(&pool_lock);
+    pool_buf **pp = &pool_live, *e;
+    while (*pp && (*pp)->p != p) pp = &(*pp)->next;
+    if ((e = *pp)) {
+        *pp = e->next;
+        e->next = pool_idle;
+        pool_idle = e;
+        if (!e->host) pool_bytes += e->size;
+    }
+    pthread_mutex_unlock(&pool_lock);
+    if (!e) abort();  // not one of ours
+}
+static void stream_get(cuda_state *st) {
+    int dev = this_dev();
+    pthread_mutex_lock(&pool_lock);
+    pool_stream **pp = &pool_streams, *e;
+    while (*pp && (*pp)->dev != dev) pp = &(*pp)->next;
+    if ((e = *pp)) *pp = e->next;
+    pthread_mutex_unlock(&pool_lock);
+    if (e) {
+        st->s = e->s, st->pace_ev[0] = e->ev[0], st->pace_ev[1] = e->ev[1];
+        free(e);
+        return;
+    }
+    driver_turn turn;
+    CK(cudaStreamCreateWithFlags(&st->s, cudaStreamNonBlocking));
+    for (int i = 0; i < 2; i++)
+        CK(cudaEventCreateWithFlags(&st->pace_ev[i], cudaEventBlockingSync | cudaEventDisableTiming));
+}
+static void stream_put(cuda_state *st) {
+    pool_stream *e = (pool_stream *)malloc(sizeof *e);
+    if (!e) abort();
+    e->s = st->s, e->ev[0] = st->pace_ev[0], e->ev[1] = st->pace_ev[1], e->dev = this_dev();
+    pthread_mutex_lock(&pool_lock);
+    e->next = pool_streams;
+    pool_streams = e;
+    pthread_mutex_unlock(&pool_lock);
+    st->s = NULL;
 }
 
 static void launch_up(const cuda_state *st, uint64_t *x, int mode, int flags, int prepare = 0);
@@ -1006,8 +1170,8 @@ static void ntt_level_tables(cudaStream_t s, uint64_t w, uint32_t G, uint64_t **
             }
         off += L;
     }
-    CK(cudaMalloc(tf, tot * 8));
-    CK(cudaMalloc(ti, tot * 8));
+    CK(gpu_alloc(tf, tot * 8));
+    CK(gpu_alloc(ti, tot * 8));
     h2d(s, *tf, hf, tot * 8);
     h2d(s, *ti, hi, tot * 8);
     free(hf);
@@ -1061,8 +1225,8 @@ static void tp_level_tables(cudaStream_t s, const uint32_t *wN, uint32_t G, uint
             off += L;
         }
     }
-    CK(cudaMalloc(tf, 3 * tot * sizeof(uint2)));
-    CK(cudaMalloc(ti, 3 * tot * sizeof(uint2)));
+    CK(gpu_alloc(tf, 3 * tot * sizeof(uint2)));
+    CK(gpu_alloc(ti, 3 * tot * sizeof(uint2)));
     h2d(s, *tf, hf, 3 * tot * sizeof(uint2));
     h2d(s, *ti, hi, 3 * tot * sizeof(uint2));
     free(hf);
@@ -1082,7 +1246,7 @@ static void tp_root_tables(cudaStream_t s, const uint32_t *base, const uint32_t 
         for (uint32_t i = 0; i < nhi; i++, v = m_mul(v, step, p)) h[3 * n + q * nhi + i] = v;
         T->one[q] = m_mul(scale[q], R, p);
     }
-    CK(cudaMalloc(&d, (size_t)3 * (n + nhi) * 4));
+    CK(gpu_alloc(&d, (size_t)3 * (n + nhi) * 4));
     h2d(s, d, h, (size_t)3 * (n + nhi) * 4);
     free(h);
     T->rl = d;
@@ -1105,7 +1269,7 @@ static pthread_mutex_t tp_const_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t tp_const_devs;  // a bit for each GPU whose c_tp_* are uploaded
 
 static void tp_tw_free(tp_pow2<3> *t) {
-    for (int i = 0; i < 4; i++) cudaFree((void *)t[i].rl);
+    for (int i = 0; i < 4; i++) pool_put((void *)t[i].rl);
 }
 static void tp_tw_release(cuda_state *st) {
     struct tp_tw_shared *e = st->twc;
@@ -1212,8 +1376,8 @@ static void tp_setup(cuda_state *st) {
     uint2 ci = m_shoup(m_inv(TP_P0 % TP_P1, TP_P1), TP_P1);
     st->crt_inv = ci.x;
     st->crt_invs = ci.y;
-    CK(cudaMalloc(&st->wk, (size_t)tp_nq(st) * P * 4));
-    CK(cudaMalloc(&st->wk2, (size_t)tp_nq(st) * P * 4));
+    CK(gpu_alloc(&st->wk, (size_t)tp_nq(st) * P * 4));
+    CK(gpu_alloc(&st->wk2, (size_t)tp_nq(st) * P * 4));
     // Fuse the radix stage into the top group where its R slices of shared memory fit in 48 KB
     // (KITE_CUDA_FUSE=0 turns it off): saves two passes over the data a squaring.
     uint32_t C = Gu == 9 ? 16 : 32;
@@ -1287,8 +1451,8 @@ static int gold_setup(cuda_state *st) {
             hs[(1u << l) + j] = pw[(size_t)j << (st->logm - 1 - l)];
             his[(1u << l) + j] = pwi[(size_t)j << (st->logm - 1 - l)];
         }
-    CK(cudaMalloc(&st->stw, Pm * 8));
-    CK(cudaMalloc(&st->sitw, Pm * 8));
+    CK(gpu_alloc(&st->stw, Pm * 8));
+    CK(gpu_alloc(&st->sitw, Pm * 8));
     h2d(st->s, st->stw, hs, Pm * 8);
     h2d(st->s, st->sitw, his, Pm * 8);
     free(pw);
@@ -1310,8 +1474,8 @@ static int gold_setup(cuda_state *st) {
                 vi = h_mul(vi, bsi);
             }
         }
-        CK(cudaMalloc(&st->ucw, Pm * 8));
-        CK(cudaMalloc(&st->ucwi, Pm * 8));
+        CK(gpu_alloc(&st->ucw, Pm * 8));
+        CK(gpu_alloc(&st->ucwi, Pm * 8));
         h2d(st->s, st->ucw, hc, Pm * 8);
         h2d(st->s, st->ucwi, hci, Pm * 8);
         free(hc);
@@ -1343,8 +1507,8 @@ static int gold_setup(cuda_state *st) {
                 vi = h_mul(vi, stepi);
             }
         }
-        CK(cudaMalloc(&st->rtw, P * 8));
-        CK(cudaMalloc(&st->rtwi, P * 8));
+        CK(gpu_alloc(&st->rtw, P * 8));
+        CK(gpu_alloc(&st->rtwi, P * 8));
         h2d(st->s, st->rtw, ht, P * 8);
         h2d(st->s, st->rtwi, hti, P * 8);
         free(ht);
@@ -1461,6 +1625,20 @@ static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp, uint32_t dr
     }
 }
 
+// The counters, marks and digits a new context starts from
+static void state_clear(cuda_state *st) {
+    CK(cudaMemsetAsync(st->done, 0, sizeof(unsigned), st->s));
+    CK(cudaMemsetAsync(st->rctr, 0, 2 * sizeof(unsigned long long), st->s));
+    CK(cudaMemsetAsync(st->flags, 0, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned), st->s));
+    CK(cudaMemsetAsync(st->r, 0, (size_t)st->P * 8, st->s));
+    CK(cudaMemsetAsync(st->err, 0, sizeof(int), st->s));
+}
+static void graph_setup(cuda_state *st) {
+    st->graph = graph_mode(st);
+    st->graph_n = env_u32("KITE_CUDA_GRAPH_N", st->graph ? 32 : 1);
+    if (st->graph_n < 1) st->graph_n = 1;
+}
+
 // Set st up for field tp (choose_size may fall back to Goldilocks), drop bits off the digit size.
 static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     choose_size(ctx, st, tp, drop);
@@ -1481,12 +1659,8 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     if (st->prof)
         for (int i = 0; i < 7; i++) cudaEventCreate(&st->ev[i]);
 
-    CK(cudaStreamCreateWithFlags(&st->s, cudaStreamNonBlocking));  // first: setup's copies use it
-    for (int i = 0; i < 2; i++)
-        CK(cudaEventCreateWithFlags(&st->pace_ev[i], cudaEventBlockingSync | cudaEventDisableTiming));
-    st->graph = graph_mode(st);
-    st->graph_n = env_u32("KITE_CUDA_GRAPH_N", st->graph ? 32 : 1);
-    if (st->graph_n < 1) st->graph_n = 1;
+    stream_get(st);  // first: setup's copies use it
+    graph_setup(st);
     if (st->tp) {
         // low group 2^G0, top group the rest: 2048, or 4096 from 2^20 points per part (RTX 5070:
         // 10% faster there, within 5% either way below), and at 3 or 5 times 2^18 (5070, best
@@ -1501,26 +1675,23 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
         return -1;
     }
     size_t P = st->P;
-    CK(cudaMalloc(&st->r, P * 8));
-    CK(cudaMalloc(&st->t2, P * 8));
-    CK(cudaMalloc(&st->cout, (size_t)st->nch * 8));
-    CK(cudaMalloc(&st->cout2, (size_t)st->nch * 8));
-    CK(cudaMalloc(&st->done, sizeof(unsigned)));
-    CK(cudaMemsetAsync(st->done, 0, sizeof(unsigned), st->s));
-    CK(cudaMalloc(&st->rctr, 2 * sizeof(unsigned long long)));
-    CK(cudaMemsetAsync(st->rctr, 0, 2 * sizeof(unsigned long long), st->s));
-    CK(cudaMalloc(&st->flags, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned)));
-    CK(cudaMemsetAsync(st->flags, 0, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned), st->s));
-    CK(cudaMalloc(&st->bcar, (size_t)(st->nchw / CARRY_T) * 8));
-    CK(cudaMalloc(&st->err, sizeof(int)));
-    CK(cudaMemsetAsync(st->r, 0, P * 8, st->s));
-    CK(cudaMemsetAsync(st->err, 0, sizeof(int), st->s));
-    CK(cudaMallocHost(&st->hbuf, P * 8));
+    CK(gpu_alloc(&st->r, P * 8));
+    CK(gpu_alloc(&st->t2, P * 8));
+    CK(gpu_alloc(&st->cout, (size_t)st->nch * 8));
+    CK(gpu_alloc(&st->cout2, (size_t)st->nch * 8));
+    CK(gpu_alloc(&st->done, sizeof(unsigned)));
+    CK(gpu_alloc(&st->rctr, 2 * sizeof(unsigned long long)));
+    CK(gpu_alloc(&st->flags, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned)));
+    CK(gpu_alloc(&st->bcar, (size_t)(st->nchw / CARRY_T) * 8));
+    CK(gpu_alloc(&st->err, sizeof(int)));
+    state_clear(st);
+    CK(pool_get((void **)&st->hbuf, P * 8, 1));
     CK(cudaStreamSynchronize(st->s));
     return 0;
 }
 
 static void release(cuda_state *st);
+static int state_reuse(kite_ctx *ctx, int field, uint32_t drop);
 static void cuda_square(kite_ctx *ctx, kite_num *x);
 
 // Microseconds per squaring of ctx's current state (on zeros: the work does not depend on them).
@@ -1529,7 +1700,7 @@ static double time_squarings_n(kite_ctx *ctx, int warm, int iters) {
     cuda_state *st = ST(ctx);
     kite_num x;
     memset(&x, 0, sizeof x);
-    CK(cudaMalloc(&x.g, (size_t)st->P * 8));
+    CK(gpu_alloc(&x.g, (size_t)st->P * 8));
     CK(cudaMemsetAsync(x.g, 0, (size_t)st->P * 8, st->s));
     for (int i = 0; i < warm; i++) cuda_square(ctx, &x);  // also lets the clocks come up
     cudaEvent_t a, b;
@@ -1543,7 +1714,7 @@ static double time_squarings_n(kite_ctx *ctx, int warm, int iters) {
     cudaEventElapsedTime(&ms, a, b);
     cudaEventDestroy(a);
     cudaEventDestroy(b);
-    cudaFree(x.g);
+    pool_put(x.g);
     CK(cudaMemsetAsync(st->err, 0, sizeof(int), st->s));
     return ms * 1000 / iters;
 }
@@ -1659,11 +1830,11 @@ static int cuda_init(kite_ctx *ctx) {
         memset(&ts, 0, sizeof ts);
         choose_size(ctx, &ts, 1, 0);
         uint32_t v = ctx->variant;
-        if (!ts.tp) return setup(ctx, a, 0, v);
+        if (!ts.tp) return state_reuse(ctx, 0, v);
         int usual = choice >= 0 ? choice : 1;
-        return setup(ctx, a, (v & 1) ? !usual : usual, v >> 1);
+        return state_reuse(ctx, (v & 1) ? !usual : usual, v >> 1);
     }
-    if (choice >= 0) return setup(ctx, a, choice, 0);
+    if (choice >= 0) return state_reuse(ctx, choice, 0);
     if (setup(ctx, a, 1, 0)) return -1;
     double us = time_squarings(ctx);  // a first reading, to size the timings
     // The candidates: two primes, Goldilocks, and three primes where they are worth timing
@@ -1725,56 +1896,140 @@ static void release(cuda_state *st) {
         }
         fprintf(stderr, "  %-12s %7.1f us\n", "total", tot / st->prof_n);
     }
-    cudaFree(st->r);
-    cudaFree(st->t2);
-    cudaFree(st->stw);
-    cudaFree(st->sitw);
-    cudaFree(st->rtw);
-    cudaFree(st->rtwi);
-    cudaFree(st->cout);
-    cudaFree(st->cout2);
-    cudaFree(st->ltf);
-    cudaFree(st->lti);
-    cudaFree(st->utf);
-    cudaFree(st->uti);
-    cudaFree(st->ucw);
-    cudaFree(st->ucwi);
-    cudaFree(st->wk);
-    cudaFree(st->wk2);
-    cudaFree(st->tlt);
-    cudaFree(st->tlti);
-    cudaFree(st->tut);
-    cudaFree(st->tuti);
+    if (st->s) CK(cudaStreamSynchronize(st->s));  // nothing below may still be in use
+    for (int i = 0; i < st->nspare; i++) pool_put(st->spare[i]);
+    pool_put(st->gin);
+    pool_put(st->gout);
+    pool_put(st->r);
+    pool_put(st->t2);
+    pool_put(st->stw);
+    pool_put(st->sitw);
+    pool_put(st->rtw);
+    pool_put(st->rtwi);
+    pool_put(st->cout);
+    pool_put(st->cout2);
+    pool_put(st->ltf);
+    pool_put(st->lti);
+    pool_put(st->utf);
+    pool_put(st->uti);
+    pool_put(st->ucw);
+    pool_put(st->ucwi);
+    pool_put(st->wk);
+    pool_put(st->wk2);
+    pool_put(st->tlt);
+    pool_put(st->tlti);
+    pool_put(st->tut);
+    pool_put(st->tuti);
     if (st->tp) tp_tw_release(st);
-    cudaFree(st->done);
-    cudaFree(st->rctr);
-    cudaFree(st->flags);
-    cudaFree(st->bcar);
-    cudaFree(st->err);
-    for (uint32_t i = 0; i < st->nsqg; i++) cudaGraphExecDestroy(st->sqg[i].g);
-    if (st->hbuf) cudaFreeHost(st->hbuf);
-    for (int i = 0; i < 2; i++)
-        if (st->pace_ev[i]) cudaEventDestroy(st->pace_ev[i]);
-    if (st->s) cudaStreamDestroy(st->s);
+    pool_put(st->done);
+    pool_put(st->rctr);
+    pool_put(st->flags);
+    pool_put(st->bcar);
+    pool_put(st->err);
+    if (st->nsqg) {
+        driver_turn turn;
+        for (uint32_t i = 0; i < st->nsqg; i++) cudaGraphExecDestroy(st->sqg[i].g);
+    }
+    pool_put(st->hbuf);
+    if (st->s) stream_put(st);
+    pool_trim(pool_limit());
+}
+
+// States of closed contexts, newest first. A test opens three contexts in turn with the same
+// arithmetic (probe, test, proof compression), and its launch graphs only fit its own k and n.
+static cuda_state *states;
+static size_t state_bytes(const cuda_state *st) {  // near enough, for the limit
+    return (size_t)st->P * (8 * (4 + st->nspare) + (st->tp ? 8 * tp_nq(st) : 0));
+}
+// Takes the oldest state whose turn it is out of the list: the last one past keep bytes, or NULL
+static cuda_state *states_oldest(size_t keep) {
+    int dev = this_dev();
+    size_t sum = 0;
+    cuda_state **last = NULL, *e = NULL;
+    pthread_mutex_lock(&pool_lock);
+    for (cuda_state **pp = &states; *pp; pp = &(*pp)->next)
+        if ((*pp)->key_dev == dev) sum += state_bytes(*pp), last = pp;
+    if (last && sum > keep) {
+        e = *last;
+        *last = e->next;
+    }
+    pthread_mutex_unlock(&pool_lock);
+    return e;
+}
+static int states_drop(void) {  // for a full card: all of them, 1 if there were any
+    cuda_state *e;
+    int any = 0;
+    for (; (e = states_oldest(0)); any = 1) {
+        release(e);
+        free(e);
+    }
+    return any;
+}
+static void state_keep(cuda_state *st) {
+    CK(cudaStreamSynchronize(st->s));
+    pthread_mutex_lock(&pool_lock);
+    st->next = states;
+    states = st;
+    pthread_mutex_unlock(&pool_lock);
+    size_t keep = pool_limit();
+    for (cuda_state *e; (e = states_oldest(keep));) {
+        release(e);
+        free(e);
+    }
+}
+// ctx's state for this field and digit size: one kept from a closed context, else a new one
+static int state_reuse(kite_ctx *ctx, int field, uint32_t drop) {
+    cuda_state *st = ST(ctx), *e;
+    int dev = this_dev();
+    pthread_mutex_lock(&pool_lock);
+    cuda_state **pp = &states;
+    while (*pp && !((*pp)->key_k == ctx->k && (*pp)->key_n == ctx->n && (*pp)->key_dev == dev &&
+                    (*pp)->key_field == field && (*pp)->key_drop == drop))
+        pp = &(*pp)->next;
+    if ((e = *pp)) *pp = e->next;
+    pthread_mutex_unlock(&pool_lock);
+    if (!e) {
+        if (setup(ctx, st, field, drop)) return -1;
+        st->keyed = 1, st->key_k = ctx->k, st->key_n = ctx->n;
+        st->key_dev = dev, st->key_field = field, st->key_drop = drop;
+        return 0;
+    }
+    free(st);
+    ctx->bk = st = e;
+    st->next = NULL;
+    st->pace_n = st->pace_i = 0;
+    graph_setup(st);  // the sweep of tests at once changes it
+    state_clear(st);
+    return 0;
 }
 static void cuda_free(kite_ctx *ctx) {
     cuda_state *st = ST(ctx);
     if (!st) return;
     if (env_u32("KITE_CUDA_KBENCH", 0)) kbench(ctx);
-    release(st);
-    free(st);
+    if (st->keyed && !st->prof && !ctx->suspect) {
+        state_keep(st);
+    } else {
+        release(st);
+        free(st);
+    }
     ctx->bk = NULL;
 }
 
 static int cuda_num_init(kite_ctx *ctx, kite_num *x) {
     cuda_state *st = ST(ctx);
-    if (cudaMalloc(&x->g, (size_t)st->P * 8) != cudaSuccess) return -1;
+    if (st->nspare) x->g = (uint64_t *)st->spare[--st->nspare];  // last used on this same stream
+    else if (gpu_alloc(&x->g, (size_t)st->P * 8) != cudaSuccess) return -1;
     CK(cudaMemsetAsync(x->g, 0, (size_t)st->P * 8, st->s));
     return 0;
 }
 static void cuda_num_release(kite_ctx *ctx, kite_num *x) {
-    (void)ctx;
-    if (x->g) cudaFree(x->g);
+    cuda_state *st = ST(ctx);
+    if (x->g && st->nspare < (int)(sizeof st->spare / sizeof st->spare[0])) {
+        st->spare[st->nspare++] = x->g;
+    } else if (x->g) {
+        CK(cudaStreamSynchronize(st->s));
+        pool_put(x->g);
+    }
     x->g = NULL;
 }
 static void cuda_copy(kite_ctx *ctx, kite_num *dst, const kite_num *src) {
@@ -1885,6 +2140,7 @@ static void carry_fold2(kite_ctx *ctx, uint64_t *buf) {
 
 #define PACE 32
 static void pace(cuda_state *st) {
+    if (st->graph) driver_yield();  // without graphs too little is queued to wait on
     if (++st->pace_n % PACE) return;
     CK(cudaEventRecord(st->pace_ev[st->pace_i], st->s));
     st->pace_i ^= 1;
@@ -2118,7 +2374,7 @@ static void square_graph(kite_ctx *ctx, kite_num *x, uint32_t n) {
             }
             return;
         }
-    if (st->nsqg == sizeof st->sqg / sizeof st->sqg[0]) {
+    if (st->nsqg + (n == 1) >= sizeof st->sqg / sizeof st->sqg[0]) {  // one place is kept for n > 1
         for (uint32_t j = 0; j < n; j++) square_launch(ctx, x);
         return;
     }
@@ -2127,8 +2383,11 @@ static void square_graph(kite_ctx *ctx, kite_num *x, uint32_t n) {
     CK(cudaStreamBeginCapture(st->s, cudaStreamCaptureModeThreadLocal));
     for (uint32_t j = 0; j < n; j++) square_launch(ctx, x);  // recorded, not run; swaps as the graph will
     CK(cudaStreamEndCapture(st->s, &g));
-    CK(cudaGraphInstantiate(&e, g, 0));
-    CK(cudaGraphDestroy(g));
+    {
+        driver_turn turn;
+        CK(cudaGraphInstantiate(&e, g, 0));
+        CK(cudaGraphDestroy(g));
+    }
     st->sqg[st->nsqg].in = in;
     st->sqg[st->nsqg].out = out;
     st->sqg[st->nsqg].n = n;
@@ -2143,13 +2402,30 @@ static void cuda_square(kite_ctx *ctx, kite_num *x) {
     pace(st);
 }
 
-// count squarings, graph_n to a graph where graphs are on (KITE_CUDA_GRAPH_N), the rest singly
+// count squarings, graph_n to a graph where graphs are on (KITE_CUDA_GRAPH_N), the rest singly.
+// The graphs run on a pair of buffers of their own, the digits copied in before and out after. A
+// graph fits one pair of buffers, and a test's multiplications keep moving its numbers between
+// buffers: with a graph for each pair, real tests filled sqg and went back to launching every kernel,
+// a quarter of the speed on a rented RTX 5090 (193k squarings a second against 746k).
 static void cuda_square_n(kite_ctx *ctx, kite_num *x, uint64_t count) {
     cuda_state *st = ST(ctx);
-    uint32_t B = st->graph && !st->prof ? st->graph_n : 1;
-    for (; B > 1 && count >= B; count -= B) {
-        square_graph(ctx, x, B);
-        pace(st);
+    uint32_t B = st->graph && !st->prof ? st->graph_n & ~1u : 0;  // even: the digits end where they began
+    if (B && count >= B) {
+        size_t bytes = (size_t)st->Lw * dig_bytes(st);
+        if (!st->gin) CK(gpu_alloc(&st->gin, (size_t)st->P * 8));
+        if (!st->gout) CK(gpu_alloc(&st->gout, (size_t)st->P * 8));
+        kite_num t;
+        memset(&t, 0, sizeof t);
+        t.g = st->gin;
+        uint64_t *own = st->r;
+        st->r = st->gout;
+        CK(cudaMemcpyAsync(t.g, x->g, bytes, cudaMemcpyDeviceToDevice, st->s));
+        for (; count >= B; count -= B) {
+            square_graph(ctx, &t, B);
+            pace(st);
+        }
+        CK(cudaMemcpyAsync(x->g, t.g, bytes, cudaMemcpyDeviceToDevice, st->s));
+        st->r = own;
     }
     for (; count; count--) cuda_square(ctx, x);
 }
@@ -2204,7 +2480,7 @@ static void cuda_sub(kite_ctx *ctx, kite_num *x, const kite_num *y) { addsub(ctx
 static void kbench(kite_ctx *ctx) {
     cuda_state *st = ST(ctx);
     uint64_t *x;
-    CK(cudaMalloc(&x, (size_t)st->P * 8));
+    CK(gpu_alloc(&x, (size_t)st->P * 8));
     CK(cudaMemsetAsync(x, 0, (size_t)st->P * 8, st->s));
     cudaEvent_t a, b;
     cudaEventCreate(&a);
@@ -2250,7 +2526,7 @@ static void kbench(kite_ctx *ctx) {
     t.g = x;
     CK(cudaMemsetAsync(x, 0, (size_t)st->P * 8, st->s));
     KB("square", cuda_square(ctx, &t));
-    cudaFree(t.g);
+    pool_put(t.g);
     CK(cudaMemsetAsync(st->err, 0, sizeof(int), st->s));
 #undef KB
 }

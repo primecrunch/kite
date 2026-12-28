@@ -372,6 +372,7 @@ static int check_products(const args *A, const char *prefix, uint32_t variant) {
            : pp_verify_cert(ctx, A->k, A->n, cert, &verified, &M) ? -1
            : verified != built;
     remove(cert);
+    if (rc) kite_ctx_distrust(ctx);
     kite_ctx_free(ctx);
     return rc;
 }
