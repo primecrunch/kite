@@ -96,6 +96,8 @@ void kite_set_u64(kite_ctx *ctx, kite_num *x, uint64_t v);
 void kite_square(kite_ctx *ctx, kite_num *x);
 void kite_square_n(kite_ctx *ctx, kite_num *x, uint64_t count);
 void kite_mul(kite_ctx *ctx, kite_num *x, const kite_num *y);   // x = x*y
+// x = y^(hi*2^64 + lo); x and y must differ, and the exponent must not be 0.
+void kite_pow(kite_ctx *ctx, kite_num *x, const kite_num *y, uint64_t hi, uint64_t lo);
 void kite_mul_small(kite_ctx *ctx, kite_num *x, int64_t m);   // x = x*m, |m| < 2^20
 // x = x + y and x = x - y. The stored form is linear in the value, so these are element-wise;
 // the result's digits are left unbalanced until the next square or mul renormalises them,

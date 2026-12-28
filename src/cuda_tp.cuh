@@ -466,6 +466,24 @@ __global__ void k_tp_pmul(uint32_t *x, const uint32_t *y, uint32_t P) {
     x[o] = tp_mont(x[o], y[o], tp_p(q), c_tp_pn[q]);
 }
 
+// The same with y one of a table of 2^POW_W transforms: the one the POW_W exponent bits from
+// shift pick. The choice is made here on the GPU, so one launch graph serves every exponent.
+#define POW_W 3
+#define POW_BITS 66  // the longest exponent: a proof's 64-bit challenge, doubled at an odd level
+template <int NQ>
+__global__ void k_tp_pmul_pick(uint32_t *x, const uint32_t *tab, const uint64_t *e, uint32_t shift, uint32_t P) {
+    uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+    const typename tp_index<NQ>::type q = {(int)blockIdx.y};
+    if (i >= P) return;
+    uint64_t v = shift ? e[0] >> shift | e[1] << (64 - shift) : e[0];
+    size_t o = (size_t)q * P + i;
+    x[o] = tp_mont(x[o], tab[(size_t)(v & ((1 << POW_W) - 1)) * NQ * P + o], tp_p(q), c_tp_pn[q]);
+}
+__global__ void k_pow_exponent(uint64_t *e, uint64_t hi, uint64_t lo) {
+    e[0] = lo;
+    e[1] = hi;
+}
+
 // The signed coefficient from its two residues (p0 < p1, so r0 < p1 and
 // v = r0 + p0*((r1 - r0)/p0 mod p1) is in [0, p0*p1)), centred.
 __device__ __forceinline__ int64_t tp_crt(uint32_t r0, uint32_t r1, uint32_t inv, uint32_t invs) {

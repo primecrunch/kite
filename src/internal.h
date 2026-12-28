@@ -92,6 +92,9 @@ struct kite_backend_ops {
     // Optional: count squarings at once (kite_square_n), for a backend that does a run of them
     // faster than one at a time (CUDA: a graph of several squarings).
     void (*square_n)(kite_ctx *ctx, kite_num *x, uint64_t count);
+    // Optional: kite_pow, for a backend that does a whole power faster than its operations one at
+    // a time. 0 if done; -1, with x untouched, to have kite_pow do it from squarings and products.
+    int (*pow)(kite_ctx *ctx, kite_num *x, const kite_num *y, uint64_t hi, uint64_t lo);
 };
 
 extern const kite_backend_ops kite_ref_ops;

@@ -1,0 +1,63 @@
+kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp3:1*2^15 16 81424 142501 190472 229524 262162 290875
+kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:1*2^16 16 69729 122910 164480 199753 229218 248745 
+## 15:17:54 kwp: 16 at once, graphs 1
+n=600002 at once=16 tests=32 wall/test=1.684 s  overall 356.2k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   0.088  min   0.054  max   0.630 s
+  squaring             mean  23.988  min  23.727  max  24.288 s
+  compress and check   mean   2.641  min   2.527  max   2.760 s
+  whole test           mean  26.892  min  26.539  max  27.355 s
+  all squaring         47.2 s    249 W  util 100%
+  some compressing      5.8 s    249 W  util 100%
+  neither               1.0 s     33 W  util  40%
+   pp_save_products  x 32 mean  2.304 s  max  2.393  sq 0 mul 511 sqn 0/0
+   pp_build_cert     x 32 mean  0.223 s  max  0.295  sq 1189 mul 587 sqn 0/0
+   pp_verify_cert    x 32 mean  0.108 s  max  0.140  sq 0 mul 35 sqn 37/1220
+## 15:18:50 kp: 16 at once, graphs 1
+n=600002 at once=16 tests=32 wall/test=1.774 s  overall 338.3k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   0.069  min   0.051  max   0.222 s
+  squaring             mean  24.052  min  23.882  max  24.486 s
+  compress and check   mean   3.883  min   2.819  max   5.221 s
+  whole test           mean  28.179  min  27.269  max  29.376 s
+  all squaring         47.2 s    248 W  util 100%
+  some compressing      9.0 s    222 W  util 100%
+  neither               0.6 s     53 W  util   0%
+   pp_save_products  x 32 mean  3.582 s  max  5.025  sq 31642 mul 16311 sqn 0/0
+   pp_build_cert     x 32 mean  0.194 s  max  0.272  sq 1189 mul 587 sqn 0/0
+   pp_verify_cert    x 32 mean  0.101 s  max  0.141  sq 0 mul 35 sqn 37/1220
+## 15:19:48 kwp: 16 at once, graphs 0
+n=600002 at once=16 tests=32 wall/test=1.723 s  overall 348.1k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   0.068  min   0.050  max   0.156 s
+  squaring             mean  24.672  min  24.555  max  24.825 s
+  compress and check   mean   2.596  min   2.504  max   2.708 s
+  whole test           mean  27.519  min  27.327  max  27.812 s
+  all squaring         48.8 s    248 W  util 100%
+  some compressing      5.6 s    250 W  util 100%
+  neither               0.8 s    101 W  util  25%
+   pp_save_products  x 32 mean  2.300 s  max  2.392  sq 0 mul 511 sqn 0/0
+   pp_build_cert     x 32 mean  0.187 s  max  0.211  sq 1189 mul 587 sqn 0/0
+   pp_verify_cert    x 32 mean  0.098 s  max  0.115  sq 0 mul 35 sqn 37/1220
+## 15:20:44 kp: 16 at once, graphs 0
+## 15:20:46 kwp: 16 at once, graphs 1
+n=600002 at once=16 tests=32 wall/test=1.770 s  overall 338.9k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   0.727  min   0.052  max  10.665 s
+  squaring             mean  23.122  min  18.272  max  24.083 s
+  compress and check   mean   2.551  min   0.915  max   2.762 s
+  whole test           mean  26.572  min  19.245  max  37.409 s
+  all squaring         33.6 s    250 W  util 100%
+  some compressing      8.8 s    241 W  util 100%
+  neither              14.2 s    217 W  util  96%
+   pp_save_products  x 32 mean  2.194 s  max  2.317  sq 0 mul 511 sqn 0/0
+   pp_build_cert     x 32 mean  0.236 s  max  0.318  sq 1189 mul 587 sqn 0/0
+   pp_verify_cert    x 32 mean  0.113 s  max  0.144  sq 0 mul 35 sqn 37/1220
+## 15:21:44 kp: 16 at once, graphs 1
+n=600002 at once=16 tests=32 wall/test=1.775 s  overall 338.0k sq/s  residues {'C547FB3A70083532'}
+  to first progress    mean   0.071  min   0.052  max   0.099 s
+  squaring             mean  23.972  min  23.901  max  24.069 s
+  compress and check   mean   4.014  min   2.866  max   5.463 s
+  whole test           mean  28.239  min  27.254  max  29.541 s
+  all squaring         47.8 s    248 W  util 100%
+  some compressing      8.4 s    215 W  util 100%
+  neither               0.6 s     52 W  util   0%
+   pp_save_products  x 32 mean  3.693 s  max  5.234  sq 31642 mul 16311 sqn 0/0
+   pp_build_cert     x 32 mean  0.203 s  max  0.257  sq 1189 mul 587 sqn 0/0
+   pp_verify_cert    x 32 mean  0.110 s  max  0.147  sq 0 mul 35 sqn 37/1220

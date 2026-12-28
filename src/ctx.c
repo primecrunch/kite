@@ -534,6 +534,17 @@ void kite_mul(kite_ctx *ctx, kite_num *x, const kite_num *y) {
     kite_sum_forget(ctx, x);
     ctx->ops->mul(ctx, x, y);
 }
+void kite_pow(kite_ctx *ctx, kite_num *x, const kite_num *y, uint64_t hi, uint64_t lo) {
+    kite_sum_forget(ctx, x);
+    if (ctx->ops->pow && !ctx->ops->pow(ctx, x, y, hi, lo)) return;
+    int bit = 127;
+    while (bit > 0 && !((bit > 63 ? hi >> (bit - 64) : lo >> bit) & 1)) bit--;
+    kite_copy(ctx, x, y);
+    while (--bit >= 0) {
+        kite_square(ctx, x);
+        if ((bit > 63 ? hi >> (bit - 64) : lo >> bit) & 1) kite_mul(ctx, x, y);
+    }
+}
 void kite_mul_small(kite_ctx *ctx, kite_num *x, int64_t m) {
     kite_sum_forget(ctx, x);
     ctx->ops->mul_small(ctx, x, m);

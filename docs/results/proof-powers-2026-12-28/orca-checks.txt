@@ -1,0 +1,19 @@
+Test project ~/tmp/kw/build
+1/8 Test #28: llr_prime_3_26459_cuda ...........   Passed   15.64 sec
+2/8 Test #30: llr_composite_9357_20000_cuda ....   Passed   18.05 sec
+3/8 Test #27: tail_fault_cuda ..................   Passed   24.27 sec
+4/8 Test #26: gerbicz_fault_cuda ...............   Passed   24.63 sec
+5/8 Test #24: gmp_cuda_graphs ..................   Passed   32.26 sec
+6/8 Test #23: gmp_cuda_backend .................   Passed   42.61 sec
+7/8 Test #29: headroom_cuda ....................   Passed  228.15 sec
+8/8 Test #25: known_residues_cuda ..............   Passed  559.51 sec
+
+100% tests passed, 0 tests failed out of 8
+
+Total Test time (real) = 559.52 sec
+CT-END
+seed 11, graphs on: 41 tests of 41 candidates, 8 at once, 1063 s, 0 failed
+
+seed 11, graphs off: 41 tests of 41 candidates, 8 at once, 228 s, 0 failed
+
+MIX-END
