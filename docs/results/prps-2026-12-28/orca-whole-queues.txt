@@ -1,0 +1,43 @@
+=== 8 queues
+n=600002 at once=8 tests=24 wall/test=2.219 s  overall 270.4k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.093  min   0.003  max   0.264 s
+  to first progress    mean   0.069  min   0.051  max   0.107 s
+  squaring             mean  15.709  min  15.555  max  15.949 s
+  compress and check   mean   1.844  min   1.759  max   1.949 s
+  whole test           mean  17.715  min  17.587  max  17.846 s
+  all squaring         46.6 s    246 W  util 100%
+  some compressing      5.8 s    248 W  util 100%
+  neither               0.8 s    121 W  util  50%
+=== 32 queues
+n=600002 at once=16 tests=32 wall/test=1.823 s  overall 329.1k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.192  min   0.004  max   0.331 s
+  to first progress    mean   0.110  min   0.054  max   0.291 s
+  squaring             mean  25.690  min  25.480  max  25.828 s
+  compress and check   mean   3.112  min   2.918  max   3.309 s
+  whole test           mean  29.104  min  28.885  max  29.205 s
+  all squaring         50.8 s    248 W  util 100%
+  some compressing      6.6 s    247 W  util  99%
+  neither               1.0 s    121 W  util  39%
+=== 32 queues
+n=600002 at once=12 tests=24 wall/test=1.953 s  overall 307.3k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.193  min   0.003  max   0.366 s
+  to first progress    mean   0.070  min   0.052  max   0.142 s
+  squaring             mean  20.664  min  20.584  max  20.919 s
+  compress and check   mean   2.459  min   2.299  max   2.588 s
+  whole test           mean  23.386  min  23.268  max  23.484 s
+  all squaring         41.0 s    246 W  util  99%
+  some compressing      5.2 s    249 W  util  99%
+  neither               0.6 s    113 W  util  32%
+=== 8 queues
+n=600002 at once=8 tests=16 wall/test=2.236 s  overall 268.3k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.079  min   0.003  max   0.155 s
+  to first progress    mean   0.063  min   0.051  max   0.091 s
+  squaring             mean  15.831  min  15.773  max  15.929 s
+  compress and check   mean   1.846  min   1.751  max   1.961 s
+  whole test           mean  17.819  min  17.714  max  18.023 s
+  all squaring         31.4 s    245 W  util  99%
+  some compressing      4.0 s    248 W  util  99%
+  neither               0.4 s    152 W  util  50%
+crunch: 55805
+
+[exited with code 0]

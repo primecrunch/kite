@@ -1,0 +1,11 @@
+=== kite, 8 queues
+n=600002 at once=8 tests=24 wall/test=4.918 s  overall 122.0k sq/s  residues {'C547FB3A70083532'}
+  start to announced   mean   0.239  min   0.014  max   0.822 s
+  to first progress    mean   1.429  min   0.052  max   5.515 s
+  squaring             mean  24.069  min  13.539  max  29.207 s
+  compress and check   mean  10.697  min   1.304  max  29.612 s
+  exit                 mean   0.001  min   0.000  max   0.001 s
+  whole test           mean  36.434  min  21.032  max  58.941 s
+  all squaring         28.8 s    165 W  util  95%
+  some compressing     83.8 s    138 W  util  94%
+  neither               5.4 s    131 W  util  91%
