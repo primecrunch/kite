@@ -1,0 +1,33 @@
+600002 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp3:1*2^15|graphs off 313884 314103
+600002 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp3:1*2^15 count 8 best 313884
+600002 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:1*2^16|graphs off 276534 0
+600002 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:1*2^16 count 8 best 276534
+600002 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp3:1*2^15|graphs off 399764 405331
+600002 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp3:1*2^15 count 16 best 399764
+600002 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:1*2^16|graphs off 308203 0
+600002 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:1*2^16 count 11 best 308203
+600002 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp3:1*2^15|graphs off 399915 405420
+600002 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp3:1*2^15 count 16 best 399915
+600002 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:1*2^16|graphs off 308063 0
+600002 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:1*2^16 count 11 best 308063
+600002 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp3:1*2^15|graphs on 200182 316172
+600002 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp3:1*2^15 count 8 best 316172
+600002 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:1*2^16|graphs on 0 281038
+600002 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:1*2^16 count 8 best 281038
+1000000 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:3*2^15|graphs off 186080 186149
+1000000 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:3*2^15 count 7 best 186080
+1000000 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:3*2^15|graphs off 186902 187658
+1000000 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:3*2^15 count 8 best 186902
+1000000 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:3*2^15|graphs off 187130 187285
+1000000 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:3*2^15 count 8 best 187130
+1000000 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:3*2^15|graphs off 185586 185441
+1000000 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:3*2^15 count 7 best 185586
+1927265 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:3*2^16|graphs off 89468 89338
+1927265 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:3*2^16 count 4 best 89468
+1927265 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:3*2^16|graphs off 89184 89306
+1927265 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:3*2^16 count 4 best 89184
+1927265 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:3*2^16|graphs off 89091 89259
+1927265 new kite-0.1.48|NVIDIA_GeForce_RTX_5070|tp:3*2^16 count 4 best 89091
+1927265 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:3*2^16|graphs off 89361 88999
+1927265 old kite-0.1.47|NVIDIA_GeForce_RTX_5070|tp:3*2^16 count 4 best 89361
+TIME-END

@@ -143,7 +143,7 @@ another pass costs nearly as much there.
    and less at several tests at once, where another test runs during the wait. Removing the pass
    means doing the reduction in the first forward pass, which reads digits by column across
    blocks while each digit takes pieces from up to five below it: a redesign, not this item.
-4. [ ] **CUDA Graphs.** Under 1 µs a squaring on the 5070 (see 1.2). Only after the above.
+4. [x] **CUDA Graphs.** Under 1 µs a squaring on the 5070 (see 1.2), but large on a 4090 and 5090. In since 0.1.43; see 11.
 5. [ ] **Persistent kernel.** One launch per squaring with grid-wide syncs. Only if fused passes
    still leave a large floor.
 
@@ -896,6 +896,31 @@ arithmetic and power, not memory.
    **Needs:** a Windows build; the same choice check from primecrunch's client.
 2. [ ] **A radix-7 stage** would shorten the two-prime transform for 18% of n from 600k to 12M, 2.3%
    on average (counted, not built). Worth recounting on top of item 1.
+
+## 11. Many small tests on big cards (0.1.48, 2026-12-28)
+
+At n = 600k a 4090 or 5090 needs about 20 tests at once, and 0.1.47 lost most of the card to the work around the squaring.
+
+1. [x] **Hardware queues.** CUDA gives a process 8, so a ninth test shared one. kite asks for 32.
+2. [x] **Memory, streams and graphs kept between tests**, and launch graphs with buffers of their own
+   ([results](results/reuse-2026-12-28.md)).
+3. [x] **Each power of the proof stage as one launch graph** ([results](results/proof-powers-2026-12-28.md)).
+4. [x] **A race in `load_times`** that could abort the host when several tests started together. In 0.1.47 too.
+5. [x] Release builds, 0.1.47 against 0.1.48, in the order old, new, new, old. Best squarings a second from `-gpu-tests`:
+
+   | card | n | 0.1.47 | 0.1.48 | tests at once |
+   | --- | --- | --- | --- | --- |
+   | RTX 5070 | 600,002 | 313,884, 316,172 | 399,764, 399,915 | 8, 16 |
+   | RTX 5070 | 1,000,000 | 186,080, 185,586 | 186,902, 187,130 | 7, 8 |
+   | RTX 5070 | 1,927,265 | 89,468, 89,361 | 89,184, 89,091 | 4, 4 |
+   | RTX 4090 | 600,002 | 376,824, 374,934 | 683,498, 675,843 | 8, 21 to 22 |
+   | RTX 4090 | 1,927,265 | 186,862, 184,546 | 193,725, 192,729 | 7 to 8, 11 |
+
+   Whole tests with proofs at n = 600k on the 4090: 3.14 and 3.19 s a test with 0.1.47 (8 at once), 1.25 and 1.12 s
+   with 0.1.48 (21 at once).
+6. [ ] The first seconds of a set of tests, before every test is squaring, leave a big card partly idle.
+
+**Needs:** a run on Windows, where launch graphs are on by default.
 
 ## Outside kite (primecrunch)
 

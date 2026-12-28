@@ -2974,3 +2974,9 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Found a crash that is in 0.1.47: tests starting together could load the FFT timing table at once and free it twice. Seen once in about 140 host starts under stress. Fixed with pthread_once; ThreadSanitizer named the line.
 - Not run on Windows.
 - Blog angle: the exponent decides which multiplications a power needs, so every power looked different to the GPU. Doing the same steps every time, and letting the GPU pick the operand, made them all one launch.
+
+## 2026-12-28 17:00 UTC: kite 0.1.48
+- 0.1.47 against 0.1.48, release builds. n = 600k: RTX 5070 +27% squarings a second, rented RTX 4090 +81%. 4090 whole tests with proofs: 3.14 and 3.19 s a test before, 1.25 and 1.12 after, 2.7 times as many. n = 1.93M: 5070 unchanged, 4090 +4%.
+- Known residues with proofs at n = 2.8M to 5.4M, and forced transform shapes at 3.45M: results in the pull request.
+- Not run on Windows.
+- Gotcha: a proof run prints the test's RES64 and then "raw certificate RES64". A script that keeps the last one reports every right answer as wrong, and the same wrong value each time.
