@@ -1,0 +1,75 @@
+Model name:                              INTEL(R) XEON(R) GOLD 6530
+3071999 100000
+NVIDIA GeForce RTX 4090, 450.00 W, 580.178.04, 0 %
+kite version 0.1.47
+kite version 0.1.48
+     600002 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp:1*2^16|graphs on 296448 376824
+SWEEP 600002 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp:1*2^16 count 8 best 376824
+     600002 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp3:1*2^15|graphs on 0 337134
+SWEEP 600002 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp3:1*2^15 count 8 best 337134
+     600002 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp:1*2^16|graphs on 353100 596825
+SWEEP 600002 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp:1*2^16 count 18 best 596825
+     600002 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp3:1*2^15|graphs on 0 683498
+SWEEP 600002 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp3:1*2^15 count 22 best 683498
+     600002 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp:1*2^16|graphs on 340034 581346
+SWEEP 600002 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp:1*2^16 count 17 best 581346
+     600002 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp3:1*2^15|graphs on 0 675843
+SWEEP 600002 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp3:1*2^15 count 21 best 675843
+     600002 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp:1*2^16|graphs on 295761 374934
+SWEEP 600002 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp:1*2^16 count 8 best 374934
+     600002 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp3:1*2^15|graphs on 0 336581
+SWEEP 600002 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp3:1*2^15 count 8 best 336581
+=== whole old 600002 at once 8
+n=600002 at once=8 tests=56 wall/test=3.143 s  overall 190.9k sq/s  residues {'C547FB3A70083532'}
+  squaring             mean  16.370  min  12.142  max  20.686 s
+  compress and check   mean   5.941  min   1.225  max  12.684 s
+  whole test           mean  24.317  min  16.031  max  33.349 s
+  all squaring         16.0 s    329 W  util  97%
+  some compressing    141.4 s    270 W  util 100%
+  neither              18.6 s    273 W  util  99%
+16:47:54
+=== whole new 600002 at once 21
+n=600002 at once=21 tests=63 wall/test=1.251 s  overall 479.6k sq/s  residues {'C547FB3A70083532'}
+  squaring             mean  20.449  min  11.505  max  39.220 s
+  compress and check   mean   2.564  min   1.032  max   2.963 s
+  whole test           mean  23.266  min  12.591  max  42.920 s
+  all squaring         53.2 s    446 W  util 100%
+  some compressing     16.2 s    416 W  util  99%
+  neither               9.4 s    157 W  util  84%
+16:49:16
+=== whole new 600002 at once 21
+n=600002 at once=21 tests=63 wall/test=1.116 s  overall 537.4k sq/s  residues {'C547FB3A70083532'}
+  squaring             mean  20.453  min  20.148  max  20.764 s
+  compress and check   mean   2.638  min   2.371  max   3.057 s
+  whole test           mean  23.348  min  22.867  max  24.181 s
+  all squaring         59.4 s    443 W  util  99%
+  some compressing     10.0 s    426 W  util 100%
+  neither               1.0 s     68 W  util   2%
+16:50:30
+=== whole old 600002 at once 8
+n=600002 at once=8 tests=56 wall/test=3.186 s  overall 188.3k sq/s  residues {'C547FB3A70083532'}
+  squaring             mean  16.999  min  12.405  max  25.221 s
+  compress and check   mean   5.636  min   1.761  max  15.434 s
+  whole test           mean  24.428  min  14.519  max  39.205 s
+  all squaring         26.8 s    304 W  util  98%
+  some compressing    127.0 s    267 W  util  99%
+  neither              24.6 s    274 W  util  98%
+16:53:31
+     1927265 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp:3*2^16|graphs on 157194 186862
+SWEEP 1927265 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp:3*2^16 count 8 best 186862
+     1927265 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp:3*2^16|graphs off 193725 195871
+SWEEP 1927265 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp:3*2^16 count 11 best 193725
+     1927265 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp:3*2^16|graphs off 192729 196144
+SWEEP 1927265 new kite-0.1.48|NVIDIA_GeForce_RTX_4090|tp:3*2^16 count 11 best 192729
+     1927265 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp:3*2^16|graphs on 157526 184546
+SWEEP 1927265 old kite-0.1.47|NVIDIA_GeForce_RTX_4090|tp:3*2^16 count 7 best 184546
+=== whole new 1927280 at once 11
+n=1927280 at once=11 tests=11 wall/test=10.903 s  overall 176.8k sq/s  residues {'D6203850E144DCFD'}
+  squaring             mean 114.709  min 114.446  max 115.763 s
+  compress and check   mean   4.169  min   3.664  max   4.329 s
+  whole test           mean 119.365  min 119.121  max 119.929 s
+  all squaring        114.4 s    447 W  util 100%
+  some compressing      5.0 s    445 W  util  99%
+  neither               0.6 s    123 W  util   0%
+16:57:15
+JOB-DONE
