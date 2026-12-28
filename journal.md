@@ -2936,3 +2936,8 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - 36 reference residues from primecrunch's database, nearly all from gwnum on CPUs and 28 proof-checked, all match with three primes.
 - Two hosts never started properly and two offers were gone before we rented: take offers from a fresh list.
 - Blog angle: benchmark the way the thing is used. One test on a big GPU measured the wrong thing, and called a 17% gain a tie.
+
+## 2026-12-28 11:17 UTC: kite asks CUDA for 32 queues
+- CUDA gives a process 8 hardware queues by default, and kite runs every test as a stream in one process, so its speed fell from the ninth test at once. kite now sets `CUDA_DEVICE_MAX_CONNECTIONS=32` before main unless it is already set.
+- orca's RTX 5070: at n = 600k the drop at 9 is gone (334k squarings a second at 8 tests, 415k at 17), and whole tests are 22% faster with 32 queues than with 8 (0.1.47, variable set outside). 1.9M and 5.5M are unchanged (8, 32, 32, 8), and kite picks the same counts there.
+- Not run: Windows, where the variable is set with `_putenv_s`, and whole tests on a larger card.
