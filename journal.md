@@ -2936,3 +2936,15 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - 36 reference residues from primecrunch's database, nearly all from gwnum on CPUs and 28 proof-checked, all match with three primes.
 - Two hosts never started properly and two offers were gone before we rented: take offers from a fresh list.
 - Blog angle: benchmark the way the thing is used. One test on a big GPU measured the wrong thing, and called a 17% gain a tie.
+
+## 2026-12-28 10:15 UTC: kite 0.1.47 against PRPS 3.0 on a 5090, 4090, 5070 and 4070 SUPER
+- Several tests at once with proofs: PRPS leads at n = 600k (8% on the 5070, 15% on the 4070 SUPER, 2.3 times on the 5090 and 4090) and by 2 to 7% at 1.9M. kite leads by 11 to 28% at 5.5M, 24 to 31% at 8.3M and 3 to 9% at 12M. 515 whole tests, every residue right.
+- The 2.3 times needs 41 PRPS processes on a server with over 100 threads; at 8 tests each it is 1.5 times.
+- At 600k the proof stage is about 10% of a test on orca, about 500 separate 64-bit powers on the GPU. On hosts with slow CPUs far more is lost around the squaring, cause not traced.
+- Full tables, method and caveats: docs/results/prps-2026-12-28.md. Script: tools/gpu-vs-prps.py.
+- Gotcha: kite writes its proof points in batches, after each Gerbicz check, so their timestamps say nothing about speed. The first version of the script used them and read 761 squarings a second for a card doing 91,000.
+
+## 2026-12-28 11:10 UTC: kite stops at 8 tests because CUDA gives a process 8 queues
+- kite's sweep peaked at 8 tests and dropped at 9 on four different cards. `CUDA_DEVICE_MAX_CONNECTIONS=32` removes the drop. n = 600k: squaring rate +26% on orca's 5070 and +60% on a rented 5090; whole tests with proofs +22% on orca (2.23 to 1.82 s a test, 16 at once), at the same power.
+- On the rented 5090 (EPYC 7713) whole tests took 4.92 s each, nearly three times what the squaring rate implies. Something stalls tests as others start and finish; cause not found.
+- Blog angle: four cards of very different sizes all "filled up" at exactly 8. A limit that doesn't scale with the hardware is probably a setting.
