@@ -84,7 +84,6 @@ double kite_edge_bpw(uint32_t L, uint64_t k) { return kite_fit_bpw(L, k) + edge_
 // 0 if absent). Path: $KITE_FFT_TIMES, else ~/.kite/fft_times.txt, else the
 // built-in table from M4 and M4 Pro measurements (fft_times_default.h).
 static struct {
-    int loaded;
     uint32_t n;
     uint32_t *L;
     double *us;
@@ -115,9 +114,7 @@ static void load_default_times(void) {
                  kite_default_times[i].rows, &cap);
 }
 
-static void load_times(void) {
-    if (g_times.loaded) return;
-    g_times.loaded = 1;
+static void read_times(void) {
     char path[1024];
     const char *p = getenv("KITE_FFT_TIMES");
     if (!p) {
@@ -143,6 +140,13 @@ static void load_times(void) {
         add_time(L, us, ord, rows, &cap);
     }
     fclose(f);
+}
+
+// Read once, by the first test to ask, while any others starting with it wait: several of a host's
+// tests filling the table together freed its arrays twice and took the host down.
+static void load_times(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, read_times);
 }
 
 uint32_t kite_tuned_rows(uint32_t L) {
