@@ -2948,3 +2948,8 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - kite's sweep peaked at 8 tests and dropped at 9 on four different cards. `CUDA_DEVICE_MAX_CONNECTIONS=32` removes the drop. n = 600k: squaring rate +26% on orca's 5070 and +60% on a rented 5090; whole tests with proofs +22% on orca (2.23 to 1.82 s a test, 16 at once), at the same power.
 - On the rented 5090 (EPYC 7713) whole tests took 4.92 s each, nearly three times what the squaring rate implies. Something stalls tests as others start and finish; cause not found.
 - Blog angle: four cards of very different sizes all "filled up" at exactly 8. A limit that doesn't scale with the hardware is probably a setting.
+
+## 2026-12-28 11:17 UTC: kite asks CUDA for 32 queues
+- CUDA gives a process 8 hardware queues by default, and kite runs every test as a stream in one process, so its speed fell from the ninth test at once. kite now sets `CUDA_DEVICE_MAX_CONNECTIONS=32` before main unless it is already set.
+- orca's RTX 5070: at n = 600k the drop at 9 is gone (334k squarings a second at 8 tests, 415k at 17), and whole tests are 22% faster with 32 queues than with 8 (0.1.47, variable set outside). 1.9M and 5.5M are unchanged (8, 32, 32, 8), and kite picks the same counts there.
+- Not run: Windows, where the variable is set with `_putenv_s`, and whole tests on a larger card.

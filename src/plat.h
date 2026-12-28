@@ -163,6 +163,7 @@ static inline int plat_replace(const char *tmp, const char *path) {
 static inline int plat_fsync(FILE *f) { return _commit(_fileno(f)); }
 static inline int plat_mkdir(const char *path) { return _mkdir(path); }
 static inline void plat_sleep_ms(unsigned ms) { Sleep(ms); }
+static inline void plat_setenv(const char *name, const char *value) { _putenv_s(name, value); }
 // the user's home directory: HOME if set, else USERPROFILE
 static inline const char *plat_home(void) {
     const char *h = getenv("HOME");
@@ -180,6 +181,7 @@ static inline int plat_fsync(FILE *f) { return fsync(fileno(f)); }
 static inline int plat_mkdir(const char *path) { return mkdir(path, 0755); }
 static inline void plat_sleep_ms(unsigned ms) { usleep(ms * 1000u); }
 static inline const char *plat_home(void) { return getenv("HOME"); }
+static inline void plat_setenv(const char *name, const char *value) { setenv(name, value, 1); }
 
 #endif
 

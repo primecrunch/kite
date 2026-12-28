@@ -2433,6 +2433,16 @@ static void *conc_run(void *a) {
 
 #define TESTS_MAX 32  // the most tests at once kite measures (the client's -gpu-tests allows 32 too)
 
+// Every test is a stream in one process, and CUDA gives a process 8 hardware queues unless
+// CUDA_DEVICE_MAX_CONNECTIONS asks for up to 32, so a ninth test shared one and the total fell (RTX
+// 4070 SUPER to 5090 at n = 600k). With 32, whole tests at 600k on an RTX 5070 are 22% faster (16 at
+// once against 8). CUDA reads it when its driver starts, so it is set before main; a value already
+// in the environment stays.
+static const bool queues_set = [] {
+    if (!getenv("CUDA_DEVICE_MAX_CONNECTIONS")) plat_setenv("CUDA_DEVICE_MAX_CONNECTIONS", "32");
+    return true;
+}();
+
 // Squarings per second with c tests of (k, n) at once, each on its own context and thread; 0
 // if c contexts do not fit on the GPU.
 static double conc_rate(uint64_t k, uint64_t n, int c, uint64_t iters) {
