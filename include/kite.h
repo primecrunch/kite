@@ -56,6 +56,9 @@ uint32_t kite_fft_len(const kite_ctx *ctx);
 // length, which the GPU backend chooses itself from k and n (kite_fft_len is then only the CPU
 // choice, and unused).
 uint32_t kite_transform_len(const kite_ctx *ctx);
+// The primes the CUDA NTT works modulo, 1 to 3, each with its own transform of kite_transform_len
+// points; 0 on the CPU backends.
+uint32_t kite_transform_primes(const kite_ctx *ctx);
 const char *kite_backend_name(const kite_ctx *ctx);
 // 1 if the backend's arithmetic reports no round-off (CUDA): an error in it is not seen as a high
 // round-off, so a result outside a Gerbicz check needs a second run at another variant.
@@ -172,7 +175,9 @@ enum { KITE_PRP_ABORTED = -5, KITE_PRP_POINT_FAILED = -6 };
 typedef struct {
     uint64_t res64;            // low 64 bits of base^(N-1) mod N
     int is_prp;
-    uint32_t fft_len;          // final FFT length
+    uint32_t fft_len;          // final FFT length (on CUDA the CPU choice, unused)
+    uint32_t transform_len;    // the transform it ran on: kite_transform_len
+    uint32_t transform_primes; // and kite_transform_primes
     double maxerr;             // max round-off seen
     uint32_t gerbicz_errors;   // detected and recovered
     uint32_t roundoff_retries; // FFT length increases
@@ -213,7 +218,9 @@ typedef struct {
     uint64_t factor;           // non-zero: a small factor found while choosing P
     uint64_t res64;            // low 64 bits of V_{k*2^(n-1)}(P, -1) when composite
     uint32_t P;
-    uint32_t fft_len;
+    uint32_t fft_len;          // as in kite_prp_result, with the two below
+    uint32_t transform_len;
+    uint32_t transform_primes;
     double maxerr;
     uint32_t roundoff_retries;
     uint32_t confirm_runs;     // extra complete runs made to confirm a composite result

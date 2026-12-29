@@ -399,10 +399,12 @@ static void remove_points(const char *prefix, int count) {
 
 static void announce_fft(const args *A, kite_ctx *ctx) {
     char lab[32];
-    fft_label(kite_fft_len(ctx), lab, sizeof lab);
+    fft_label(kite_transform_len(ctx), lab, sizeof lab);
     (void)A;
-    const char *b = kite_backend_name(ctx);
-    out("Using %s FFT length %s.\n", !strcmp(b, "cuda") ? "CUDA" : "NEON", lab);
+    uint32_t primes = kite_transform_primes(ctx);  // 0 on a CPU
+    // The primecrunch client recognises the line by "Using ... FFT length", so an NTT is called one too
+    if (primes) out("Using CUDA FFT length %s, %u prime%s.\n", lab, primes, primes == 1 ? "" : "s");
+    else out("Using NEON FFT length %s.\n", lab);
 }
 
 // ---- Fermat test with optional proof points -------------------------------------------

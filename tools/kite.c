@@ -146,6 +146,14 @@ static void usage(const char *p) {
             p, p, p, p, p);
 }
 
+// "FFT 196608" on a CPU, "NTT 196608 (2 primes)" on CUDA
+static const char *transform_label(uint32_t len, uint32_t primes) {
+    static char buf[48];
+    if (primes) snprintf(buf, sizeof buf, "NTT %u (%u prime%s)", len, primes, primes == 1 ? "" : "s");
+    else snprintf(buf, sizeof buf, "FFT %u", len);
+    return buf;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         usage(argv[0]);
@@ -203,9 +211,10 @@ int main(int argc, char **argv) {
             return 1;
         }
         printf("%" PRIu64 "*2^%" PRIu64 "-1 is %s  RES64 %016" PRIX64
-               "  FFT %u  %.1f s (%.1f us/iter)  maxerr %.4f  gerbicz_errors %u  fft_retries %u"
+               "  %s  %.1f s (%.1f us/iter)  maxerr %.4f  gerbicz_errors %u  fft_retries %u"
                "  careful_ops %u  sum_errors %u%s\n",
-               k, n, r.is_prp ? "a probable prime!" : "composite", r.res64, r.fft_len, r.seconds,
+               k, n, r.is_prp ? "a probable prime!" : "composite", r.res64,
+               transform_label(r.transform_len, r.transform_primes), r.seconds,
                r.seconds * 1e6 / n, r.maxerr, r.gerbicz_errors, r.roundoff_retries, r.careful_ops, r.sum_errors,
                r.resumed ? "  (resumed)" : "");
         if (expect) {
@@ -233,9 +242,9 @@ int main(int argc, char **argv) {
         if (r.factor) snprintf(what, sizeof what, "divisible by %" PRIu64, r.factor);
         else if (r.is_prime) snprintf(what, sizeof what, "prime!");
         else snprintf(what, sizeof what, "composite  RES64 %016" PRIX64, r.res64);
-        printf("%" PRIu64 "*2^%" PRIu64 "-1 is %s  P = %u  FFT %u  %.1f s  maxerr %.4f"
+        printf("%" PRIu64 "*2^%" PRIu64 "-1 is %s  P = %u  %s  %.1f s  maxerr %.4f"
                "  confirm_runs %u  fft_retries %u%s\n",
-               k, n, what, r.P, r.fft_len, r.seconds, r.maxerr, r.confirm_runs,
+               k, n, what, r.P, transform_label(r.transform_len, r.transform_primes), r.seconds, r.maxerr, r.confirm_runs,
                r.roundoff_retries, r.resumed ? "  (resumed)" : "");
         if (expect) {
             int ok = !strcmp(expect, "prime") ? r.is_prime && !r.factor
@@ -254,9 +263,9 @@ int main(int argc, char **argv) {
             return 1;
         }
         kite_num *x = kite_num_new(ctx);
-        if (kite_exact(ctx))  // CUDA: its own NTT length; kite_fft_len is the unused CPU choice
-            printf("%" PRIu64 "*2^%" PRIu64 "-1  NTT %u  backend %s\n", k, n, kite_transform_len(ctx),
-                   kite_backend_name(ctx));
+        if (kite_transform_primes(ctx))
+            printf("%" PRIu64 "*2^%" PRIu64 "-1  %s  backend %s\n", k, n,
+                   transform_label(kite_transform_len(ctx), kite_transform_primes(ctx)), kite_backend_name(ctx));
         else
             printf("%" PRIu64 "*2^%" PRIu64 "-1  FFT %u (%.2f bits/word)  backend %s\n", k, n,
                    kite_fft_len(ctx), (double)n / kite_fft_len(ctx), kite_backend_name(ctx));
@@ -281,10 +290,9 @@ int main(int argc, char **argv) {
             return 1;
         }
         o.fft_len = kite_fft_len(c0);
-        int ntt = kite_exact(c0);
-        uint32_t len = kite_transform_len(c0);
+        const char *label = transform_label(kite_transform_len(c0), kite_transform_primes(c0));
         kite_ctx_free(c0);
-        printf("%" PRIu64 "*2^%" PRIu64 "-1  %s %u\n", k, n, ntt ? "NTT" : "FFT", len);
+        printf("%" PRIu64 "*2^%" PRIu64 "-1  %s\n", k, n, label);
         char buf[256];
         snprintf(buf, sizeof buf, "%s", cfg);
         double best = 0;
