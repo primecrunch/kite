@@ -922,6 +922,21 @@ At n = 600k a 4090 or 5090 needs about 20 tests at once, and 0.1.47 lost most of
 
 **Needs:** a run on Windows, where launch graphs are on by default.
 
+## 12. The carry, and tests at once (2026-12-29)
+
+[Kernel times against PRPS 3.0](results/kernels-prps-2026-12-29.md) on a 5070 and a 3070.
+
+1. [x] **Tests at once within 1% of the best, not 3%** (`COUNT_MARGIN`): +1 to 2% on the 5070 at four of five sizes, no change
+   on the 3070. Each test takes longer.
+2. [x] **Find what a faster carry could gain with several tests at once.** Timing-only builds on a 5070: not waiting for the
+   block before gains 0.3 to 0.7%, so 9.4's deferred carry is not worth it for the wait. Dropping the block tickets, ready
+   flags, last-block count and fold 2 as well gains 5 to 6%, at least PRPS's lead at 1.9M and 10M and close to it at 1.29M.
+3. [x] **Block carries and fold 2 in a small launch after `k_reduce`.** Not adopted (branch `cuda-carry-patch`): +1.7% at 600k,
+   +1.4% at 1.29M, nothing at 1.9M and 10M. The last-block count and fold 2 cost 3 to 5%, tickets and waiting 1 to 2%.
+4. [ ] **Fold 2 inside a kernel that already runs**, such as the start of the next squaring. At most 3 to 5%. First time the
+   last-block count and fold 2 apart. The last squaring needs its own handling.
+   **Needs:** 5070, then a 4090 at 600k.
+
 ## Outside kite (primecrunch)
 
 These distort the GPU numbers but are fixed in primecrunch, not here.

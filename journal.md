@@ -2980,3 +2980,30 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Known residues with proofs at n = 2.8M to 5.4M, and forced transform shapes at 3.45M: results in the pull request.
 - Not run on Windows.
 - Gotcha: a proof run prints the test's RES64 and then "raw certificate RES64". A script that keeps the last one reports every right answer as wrong, and the same wrong value each time.
+
+## 2026-12-29 17:40 UTC: the carry is now the largest gap to PRPS, and a tighter tests-at-once margin
+- Timed both programs' kernels on a rented 5070 and 3070. For one test, kite's carry takes 2.8 to 4.7 us a squaring more than PRPS 3.0's on the 5070 at every size tried, even at 5.5M where kite is faster overall. In December's first comparison it was the top group; computed twiddles closed most of that.
+- With several tests at once the whole gap is only about 0.4 us a squaring at 1.3M and 1.9M, so a small part of it would do. Next: time a build that skips the wait between blocks, to see what there is to gain before designing anything.
+- The tests-at-once pick is now the fewest within 1% of the best, not 3%. On the 5070 that is 1 to 2% more squarings at 600k, 1.9M, 3.4M and 5.5M, and the same pick at 1.3M. On the 3070 nothing changes. Each test takes longer: 47% at 5.5M, for 3 at once and not 2.
+- Not released. Not run on Windows, a 4090 or a 5090.
+- Blog angle: the bottleneck moved. Speeding up one kernel made a different one the slowest.
+
+## 2026-12-29 17:25 UTC: it isn't the waiting, it's the bookkeeping
+- Follows the entry above. Three builds with parts of the carry kernel cut out, timing only, on a rented 5070 with several tests at once. Not waiting for the block before gains under 1%. Dropping the block tickets, flags, last-block count and final fold too gains 5% at 1.29M, 6% at 1.9M and 6.3% at 10M, about what PRPS leads by or more.
+- So the deferred carry in PRPS 3.0 is not the thing to copy. Next: time those parts one by one, then try the final fold as a launch of its own.
+- The entry above is stamped 17:40, but was written at about 16:55.
+- Blog angle: the obvious suspect, a loop that spins waiting for its neighbour, cost almost nothing. A build that gives wrong answers on purpose showed that in 15 minutes, before anyone designed a fix.
+
+## 2026-12-29 17:50 UTC: a separate launch for the final fold gives back what it saves
+- Moved the carries between blocks and fold 2 out of the carry kernel into a small launch after it, so blocks need no order, flags or last-block count. On orca's 5070 with several tests at once: +1.7% at 600k, +1.4% at 1.29M, nothing at 1.9M and 10M. Not adopted; kept on branch cuda-carry-patch.
+- Timing-only builds put the last-block count and fold 2 at 3 to 5%, and the block order and waiting at 1 to 2%.
+- The first version failed seven of the eight CUDA tests: it tested for two primes as tp == 2, where kite uses 1, and read 32-bit digits as 64-bit ones. The bound checks in the kernel reported it at once.
+- Blog angle: a kernel launch is not free. Removing the work gained up to 5%; moving it elsewhere gained almost none of that.
+
+## 2026-12-29 19:45 UTC: the 1% margin on whole tests
+- Whole tests with proofs on orca's 5070 confirm it: 1.2% more an hour at 600k and 2% at 1.9M, 3.42M and 5.52M. On a rented 4090 (380 W) about 2% at 600k, within its noise, and no change at 1.9M. All 1,004 tests gave the right residue.
+- Two batches at 600k on the 5070 stalled for 13 and 32 s, one at each count. Cause not known.
+
+## 2026-12-29 19:55 UTC: the two stalls at 600k
+- Both came in the batch during which crunch's idle host exited, 120 s after crunch stopped. A second host exiting next to crunch's tests at 2.3M cost nothing, so it is the likely cause, not a proven one. Timing runs now wait for that host to go.
+- In crunch's log, 12 of 6,250 GPU tests below n = 800k were slow on 28 and 29 December, none of them on the 29th. On 20 to 23 December, with older versions, slow tests cost 3 to 4% of test time; why was not looked into.

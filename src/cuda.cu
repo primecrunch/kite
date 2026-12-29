@@ -2917,9 +2917,10 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
     return tests_lookup(key);
 }
 
-// The fewest concurrent tests within 3% of the most squarings per second, 1 to TESTS_MAX (RTX
-// 5070, 0.1.24: 7 at n = 1M, 4 at 1.93M, 2 at 4.67M), measured once per kite version, GPU and
-// transform. Other work on
+// The fewest concurrent tests within 1% (COUNT_MARGIN) of the most squarings per second, 1 to
+// TESTS_MAX, measured once per kite version, GPU and transform. Up to 0.1.48 it was within 3%: on
+// an RTX 5070 the change is worth 1 to 2% from n = 600k to 5.5M (17 tests for 16, 5 for 4 at 1.9M, 3
+// for 2 at 5.5M) and nothing at 1.29M, and each test takes longer (2026-12-29). Other work on
 // the GPU makes every count above one look better than it is, so kite-prst's host lets the
 // tests running finish before it asks for a size not measured yet.
 //
@@ -2936,6 +2937,7 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
 #define TESTS_WARM_SECS 2.0
 #define TESTS_SECS 1.0
 #define GRAPH_MARGIN 1.02
+#define COUNT_MARGIN 0.99
 
 // One sweep of the counts as above, with whatever graph_force says: fills rate[1..*last] and
 // returns the best rate.
@@ -2979,7 +2981,7 @@ static double tests_measure(uint64_t k, uint64_t n, const char *key, uint64_t it
     int g = first;
     if (mode < 0 && top[!first] > GRAPH_MARGIN * top[first]) g = !first;
     *best = 1;
-    while (*best < last[g] && rate[g][*best] < 0.97 * top[g]) ++*best;
+    while (*best < last[g] && rate[g][*best] < COUNT_MARGIN * top[g]) ++*best;
     *used = g;
     char path[512];
     FILE *f;
