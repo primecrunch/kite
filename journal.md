@@ -2999,3 +2999,7 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Timing-only builds put the last-block count and fold 2 at 3 to 5%, and the block order and waiting at 1 to 2%.
 - The first version failed seven of the eight CUDA tests: it tested for two primes as tp == 2, where kite uses 1, and read 32-bit digits as 64-bit ones. The bound checks in the kernel reported it at once.
 - Blog angle: a kernel launch is not free. Removing the work gained up to 5%; moving it elsewhere gained almost none of that.
+
+## 2026-12-29 19:45 UTC: the 1% margin on whole tests
+- Whole tests with proofs on orca's 5070 confirm it: 1.2% more an hour at 600k and 2% at 1.9M, 3.42M and 5.52M. On a rented 4090 (380 W) about 2% at 600k, within its noise, and no change at 1.9M. All 1,004 tests gave the right residue.
+- Two batches at 600k on the 5070 stalled for 13 and 32 s, one at each count. Cause not known.

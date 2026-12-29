@@ -44,7 +44,25 @@ build picked the same count both times. Speeds are means over all four sweeps.
 | 3070 | 1,286,601 | 4 | 4 | same |
 | 3070 | 5,520,152 | 3 | 3 | same |
 
-A test takes longer with more at once: 23% longer at 1.9M and 47% at 5.5M. Not run: whole tests, Windows, a 4090 or 5090.
+A test takes longer with more at once: 23% longer at 1.9M and 47% at 5.5M. Not run: Windows, a 5090.
+
+Whole tests with 512-point proofs, one build at the two counts, in the order old, new, new, old. Seconds a test, every
+residue right (`whole-5070.jsonl`, `whole-4090.jsonl`):
+
+| card | n | 3% margin's count | 1% margin's count | tests an hour |
+| --- | --- | --- | --- | --- |
+| 5070 | 600,002 | 16: 1.780, 1.791 | 17: 1.764, 1.764 | +1.2% |
+| 5070 | 1,900,002 | 4: 22.996, 23.006 | 5: 22.540, 22.543 | +2.0% |
+| 5070 | 3,420,001 | 3: 66.037, 65.971 | 4: 64.766, 64.781 | +1.9% |
+| 5070 | 5,520,152 | 2: 179.915, 179.491 | 3: 176.182, 176.225 | +2.0% |
+| 4090, 380 W | 600,002 | 20: 1.200, 1.165 | 23: 1.165, 1.146 | +2%, runs vary by 3% |
+| 4090, 380 W | 1,900,002 | 12: 11.008, 11.035 | 11: 11.069, 11.032 | same |
+
+- On the 4090 the count picked varies as much from run to run as between the margins at 600k, 1.29M and 1.9M. It was 7
+  against 8 at 3.42M, and 5, 4 against 5, 5 at 5.52M; those two sizes were not run as whole tests.
+- Two of the twelve 600k batches on the 5070 took 13 and 32 s longer than the others, at lower power, one at each count
+  (2.578 s a test with 17, 2.288 with 16). Not explained. The first set of four, with one of them in it, was run again and
+  the table has the second set.
 
 ## What a cheaper carry could gain
 
