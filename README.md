@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/kite-dark.svg">
+  <img src="docs/images/kite.svg" alt="The kite logo: a letter K shaped like a red kite in flight" width="120">
+</picture>
+
 # kite
 
 kite tests whether very large numbers of the form **k·2^n − 1** are prime. These are called Riesel
