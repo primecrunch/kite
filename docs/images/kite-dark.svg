@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-540 -540 1080 1080" role="img" aria-label="kite">
-  <g transform="rotate(12) translate(-120 0)">
-    <path d="M70 -500L-190 -215L-190 215L70 500L-20 0Z" fill="#f3eee6"/>
+  <g transform="rotate(12) translate(-70 0)">
+    <path d="M70 -500L-190 -215L-190 -75L-265 -75L-325 20L-190 75L-190 215L70 500L-20 0Z" fill="#f3eee6"/>
     <path d="M30 0L430 -370L255 0L430 370Z" fill="#c9623f"/>
   </g>
 </svg>
