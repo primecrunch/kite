@@ -2736,6 +2736,10 @@ static void cuda_from_digits(kite_ctx *ctx, kite_num *x, const int64_t *dig) {
 }
 
 extern "C" uint32_t kite_cuda_transform_len(const kite_ctx *ctx) { return ST(ctx)->P; }
+// Goldilocks (tp 0) is one prime
+extern "C" uint32_t kite_cuda_transform_primes(const kite_ctx *ctx) {
+    return ST(ctx)->tp ? tp_nq(ST(ctx)) : 1;
+}
 
 // ---- tests per GPU ----------------------------------------------------------------------------
 

@@ -285,6 +285,8 @@ static int llr_run(uint64_t k, uint64_t n, uint32_t P, const kite_llr_opts *o, u
         if (!round_fail && rc == 0) {
             memcpy(out, vx, nl * 8);
             res->fft_len = L;
+            res->transform_len = kite_transform_len(ctx);
+            res->transform_primes = kite_transform_primes(ctx);
         }
         kite_num_free(ctx, x);
         kite_num_free(ctx, v1);

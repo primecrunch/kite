@@ -843,6 +843,8 @@ int kite_prp(uint64_t k, uint64_t n, uint32_t base, const kite_prp_opts *opts,
         res->is_prp = is_prp;
     }
     res->fft_len = kite_fft_len(s.ctx);
+    res->transform_len = kite_transform_len(s.ctx);
+    res->transform_primes = kite_transform_primes(s.ctx);
     if (kite_max_roundoff(s.ctx) > res->maxerr) res->maxerr = kite_max_roundoff(s.ctx);
 out:
     res->careful_ops += s.careful;

@@ -115,7 +115,10 @@ follow `src/proof.cpp` exactly; `src/prstproof.c` cites the lines it ports.
 
 - `-v` prints `kite version a.b.c` (`KITE_VERSION` in `include/kite.h`).
 - The FFT line names kite's transform, e.g. `Using NEON FFT length 48K.`; lengths that are
-  not a multiple of 1024 print in full (`26880`), which the FFT pattern above accepts.
+  not a multiple of 1024 print in full (`26880`), which the FFT pattern above accepts. On CUDA it
+  gives the length of the NTT the GPU runs and the primes it works modulo, each with a transform of
+  that length: `Using CUDA FFT length 192K, 2 primes.` Up to 0.1.48 it gave the length the CPU
+  backends would use, which the GPU does not.
 - `complexity` is n + n/B (squarings plus the Gerbicz multiplications), so complexity × time
   per op is the length of the test.
 - Checkpoints are kite's own format, `kite_FP.A.ckpt`, written every 300 s and on SIGTERM.
