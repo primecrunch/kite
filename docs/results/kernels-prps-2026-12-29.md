@@ -45,3 +45,21 @@ build picked the same count both times. Speeds are means over all four sweeps.
 | 3070 | 5,520,152 | 3 | 3 | same |
 
 A test takes longer with more at once: 23% longer at 1.9M and 47% at 5.5M. Not run: whole tests, Windows, a 4090 or 5090.
+
+## What a cheaper carry could gain
+
+Three timing-only builds of this branch with parts of `k_reduce` removed (`carry-patch.py`; their residues are wrong), on a
+rented 5070 at 250 W: release toolchain, two primes, graphs off, `-gpu-tests`, fresh caches, mirrored order, two runs
+each. Change in the best rate with several tests at once:
+
+| build | 1,286,601 | 1,900,002 | 10,000,029 |
+| --- | --- | --- | --- |
+| this branch, squarings a second | 157.0k | 90.9k | 16.6k |
+| blocks don't wait for the one before | +0.3% | +0.7% | +0.7% |
+| also no block tickets, ready flags, last-block count or fold 2 | +5.0% | +6.0% | +6.3% |
+| `k_reduce` returns at once | +27.8% | +24.5% | +27.2% |
+| PRPS 3.0's lead the same day, on another 5070 | 5.6% | 3.8% | 2.6% |
+
+- Waiting costs under 1%, so deferring the block carry to the next squaring just to avoid the wait is not worth doing.
+- Tickets, flags, the last-block count and fold 2 together cost 5 to 6%. Fold 2 has to be done somewhere, so not all of that
+  can be had. How it divides between them was not measured.

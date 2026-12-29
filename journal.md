@@ -2987,3 +2987,9 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - The tests-at-once pick is now the fewest within 1% of the best, not 3%. On the 5070 that is 1 to 2% more squarings at 600k, 1.9M, 3.4M and 5.5M, and the same pick at 1.3M. On the 3070 nothing changes. Each test takes longer: 47% at 5.5M, for 3 at once and not 2.
 - Not released. Not run on Windows, a 4090 or a 5090.
 - Blog angle: the bottleneck moved. Speeding up one kernel made a different one the slowest.
+
+## 2026-12-29 17:25 UTC: it isn't the waiting, it's the bookkeeping
+- Follows the entry above. Three builds with parts of the carry kernel cut out, timing only, on a rented 5070 with several tests at once. Not waiting for the block before gains under 1%. Dropping the block tickets, flags, last-block count and final fold too gains 5% at 1.29M, 6% at 1.9M and 6.3% at 10M, about what PRPS leads by or more.
+- So the deferred carry in PRPS 3.0 is not the thing to copy. Next: time those parts one by one, then try the final fold as a launch of its own.
+- The entry above is stamped 17:40, but was written at about 16:55.
+- Blog angle: the obvious suspect, a loop that spins waiting for its neighbour, cost almost nothing. A build that gives wrong answers on purpose showed that in 15 minutes, before anyone designed a fix.
