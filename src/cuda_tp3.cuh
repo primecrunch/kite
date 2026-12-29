@@ -40,18 +40,12 @@ __device__ __forceinline__ s128 tp_crt3(uint32_t r0, uint32_t r1, uint32_t r2) {
 // into 4 balanced b-bit pieces, b >= 30. See k_reduce for the carry, the block order and fold 2.
 __global__ void RED_BOUNDS
     k_reduce3(const uint32_t *w, uint32_t P, uint32_t M, uint32_t d, int64_t k, uint32_t b,
-              uint64_t *rv, uint32_t lim, uint64_t n, int64_t *bcar, unsigned *flags,
-              unsigned long long *ctr, int *err) {
+              uint64_t *rv, uint32_t lim, uint64_t n, int64_t *bcar, int *err) {
     constexpr int NP = 4, W = RED_D + NP - 1;
     __shared__ uint64_t yl[RS(RED_H + RED_T)];
     __shared__ int64_t yh[RS(RED_H + RED_T)], wc[RED_N / 32];
-    __shared__ unsigned long long tk;
-    __shared__ bool last;
-    const uint32_t t = threadIdx.x, lane = t & 31, nb = gridDim.x;
-    if (t == 0) tk = atomicAdd(&ctr[0], 1ull);
-    __syncthreads();
-    const uint32_t blk = (uint32_t)(tk % nb);
-    const unsigned gen = (unsigned)(tk / nb) + 1;
+    const uint32_t t = threadIdx.x, lane = t & 31;
+    const uint32_t blk = blockIdx.x;
     const size_t base = (size_t)blk * RED_T;
     // y at shared e = RED_H + digit, and in a last round the RED_H digits below the block
     uint32_t a[RED_D + 1][6];
@@ -113,8 +107,6 @@ __global__ void RED_BOUNDS
     if (lane == 31) wc[t >> 5] = c;
     if (t == RED_N - 1) {
         bcar[blk] = c;
-        __threadfence();
-        atomicExch(&flags[blk], gen);
         if (base + RED_T >= lim) {  // the digits above lim, from the top pieces, must come to 0
             int64_t nz = 0;
 #pragma unroll
@@ -131,13 +123,8 @@ __global__ void RED_BOUNDS
         c = cin;
     } else if (t) {
         c = wc[(t >> 5) - 1];
-    } else if (blk == 0) {
-        c = 0;
     } else {
-        while (*(volatile unsigned *)&flags[blk - 1] != gen) {
-        }
-        __threadfence();
-        c = *(volatile int64_t *)&bcar[blk - 1];
+        c = 0;  // the block below's carry is added by k_carry_fold2
     }
     // Four pieces make a carry of at most 2 in size (the top piece may be larger only where the
     // digits above are zero), so it is added without splitting.
@@ -146,12 +133,4 @@ __global__ void RED_BOUNDS
     ulonglong2 *o = (ulonglong2 *)(rv + base + t * RED_D);
     o[0] = make_ulonglong2((uint64_t)u[0], (uint64_t)u[1]);
     o[1] = make_ulonglong2((uint64_t)u[2], (uint64_t)u[3]);
-    __threadfence();
-    __syncthreads();
-    if (t == 0) last = atomicAdd(&ctr[1], 1ull) % nb == nb - 1;
-    __syncthreads();
-    if (last && t < 32) {
-        __threadfence();
-        fold2_warp(rv, lim, M, b, d, n, k, err);
-    }
 }

@@ -695,12 +695,8 @@ __global__ void k_narrow(const uint64_t *o, tdig_t *x, uint32_t Lw) {
 // np*2^(b-1)*(2^30 + 2^d) + np, so it fits in int64.
 // A block covers RED_T digits, RED_D consecutive ones per thread. Each thread carries its own
 // digits; its outgoing carry does not depend on its incoming one (that is added to its first
-// digits, as in k_carry2_fold2), so the block's last thread publishes the block's carry at once,
-// and only thread 0 waits, for its predecessor block's (decoupled look-back).
-// ctr[0] hands out the block order, so the block waited on has already started; ctr[1] finds the
-// last block to finish, which does fold 2. Neither is ever reset: launch g's blocks draw
-// g*nb to g*nb + nb - 1 from each, and flags[i] == g + 1 marks block i's carry ready. So no
-// argument changes from one launch to the next.
+// digits, as in k_carry2_fold2). The block's own carry out goes to bcar, and k_carry_fold2, launched
+// after, adds it to the block above and then does fold 2.
 #define RED_T (CARRY_T * CHUNK)  // digits per block (Lw is a multiple)
 #define RED_N CARRY_NT
 #define RED_D (RED_T / RED_N)  // digits per thread
@@ -733,16 +729,11 @@ template <bool TPIN, int NP>
 __global__ void RED_BOUNDS
     k_reduce(const uint32_t *w, const uint64_t *zc, uint32_t P, uint32_t M, uint32_t d, int64_t k,
              uint32_t b, void *rv, uint32_t lim, uint64_t n, uint32_t inv, uint32_t invs,
-             int64_t *bcar, unsigned *flags, unsigned long long *ctr, int *err) {
+             int64_t *bcar, int *err) {
     static_assert(NP - 1 <= RED_H, "pieces reach past the digits loaded below the block");
     __shared__ int64_t zl[RS(RED_H + RED_T)], zh[RS(RED_H + RED_T)], wc[RED_N / 32];
-    __shared__ unsigned long long tk;
-    __shared__ bool last;
-    const uint32_t t = threadIdx.x, lane = t & 31, nb = gridDim.x;
-    if (t == 0) tk = atomicAdd(&ctr[0], 1ull);
-    __syncthreads();
-    const uint32_t blk = (uint32_t)(tk % nb);
-    const unsigned gen = (unsigned)(tk / nb) + 1;
+    const uint32_t t = threadIdx.x, lane = t & 31;
+    const uint32_t blk = blockIdx.x;
     const size_t base = (size_t)blk * RED_T;
 
     // z_lo = z_j (j < M) and z_hi = z_(j+M) (j + M < P) for the block's digits, at shared
@@ -815,8 +806,6 @@ __global__ void RED_BOUNDS
     if (lane == 31) wc[t >> 5] = c;
     if (t == RED_N - 1) {
         bcar[blk] = c;
-        __threadfence();
-        atomicExch(&flags[blk], gen);
         if (base + RED_T >= lim) {  // the digits above lim, from the top pieces, must come to 0
             int64_t nz = 0;
 #pragma unroll
@@ -833,13 +822,8 @@ __global__ void RED_BOUNDS
         c = cin;
     } else if (t) {
         c = wc[(t >> 5) - 1];
-    } else if (blk == 0) {
-        c = 0;
     } else {
-        while (*(volatile unsigned *)&flags[blk - 1] != gen) {
-        }
-        __threadfence();
-        c = *(volatile int64_t *)&bcar[blk - 1];
+        c = 0;  // the block below's carry is added by k_carry_fold2
     }
     // carry-in: split into the first digits until small, then add
 #pragma unroll
@@ -862,18 +846,28 @@ __global__ void RED_BOUNDS
         o[0] = make_ulonglong2((uint64_t)u[0], (uint64_t)u[1]);
         o[1] = make_ulonglong2((uint64_t)u[2], (uint64_t)u[3]);
     }
-    // The block's last digits are written: count it in ctr[1]; the grid's last block does fold 2.
-    // (Letting each warp finish on its own, counted in shared memory, was slower: 8.4 against
-    // 5.6 us at n = 1.93M on the 5070.)
-    __threadfence();
-    __syncthreads();
-    if (t == 0) last = atomicAdd(&ctr[1], 1ull) % nb == nb - 1;
-    __syncthreads();
-    if (last && t < 32) {
-        __threadfence();
-        if (TPIN) fold2_warp((tdig_t *)rv, lim, M, b, d, n, k, err);
-        else fold2_warp((uint64_t *)rv, lim, M, b, d, n, k, err);
+}
+
+// After k_reduce, in one block: each reduction block's carry into the block above, then fold 2. A
+// launch of its own, so k_reduce's blocks need no order, no flags and no count of the finished.
+template <typename T>
+__global__ void k_carry_fold2(T *r, uint32_t lim, uint32_t M, uint32_t b, uint32_t d, uint64_t n,
+                              int64_t k, const int64_t *bcar, uint32_t nb, int *err) {
+    const int64_t half = 1ll << (b - 1), B = 1ll << b;
+    for (uint32_t blk = threadIdx.x + 1; blk < nb; blk += blockDim.x) {
+        T *p = r + (size_t)blk * RED_T;
+        int64_t c = bcar[blk - 1];
+        int q = 0;
+        for (; q < RED_D - 1 && (c > 2 || c < -2); q++) {  // split until small, then add
+            int64_t x = (int64_t)p[q] + c;
+            c = (x + half) >> b;
+            p[q] = (T)(x - c * B);
+        }
+        if (c > 2 || c < -2) atomicOr(err, 16);
+        p[q] = (T)((int64_t)p[q] + c);
     }
+    __syncthreads();
+    if (threadIdx.x < 32) fold2_warp(r, lim, M, b, d, n, k, err);
 }
 
 #include "cuda_tp3.cuh"
@@ -892,8 +886,6 @@ typedef struct cuda_state {
     int64_t *cout, *cout2;
     int *err;
     unsigned *done;              // k_carry2_fold2's block counter
-    unsigned long long *rctr;    // k_reduce's block order and finished-block counters
-    unsigned *flags;             // k_reduce's carry-ready marks
     int64_t *bcar;               // k_reduce's block carries
     int np;                      // k_reduce's pieces per coefficient
     // stage groups above the fused low group, lowest first
@@ -1632,8 +1624,6 @@ static void choose_size(const kite_ctx *ctx, cuda_state *st, int tp, uint32_t dr
 // The counters, marks and digits a new context starts from
 static void state_clear(cuda_state *st) {
     CK(cudaMemsetAsync(st->done, 0, sizeof(unsigned), st->s));
-    CK(cudaMemsetAsync(st->rctr, 0, 2 * sizeof(unsigned long long), st->s));
-    CK(cudaMemsetAsync(st->flags, 0, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned), st->s));
     CK(cudaMemsetAsync(st->r, 0, (size_t)st->P * 8, st->s));
     CK(cudaMemsetAsync(st->err, 0, sizeof(int), st->s));
 }
@@ -1684,8 +1674,6 @@ static int setup(kite_ctx *ctx, cuda_state *st, int tp, uint32_t drop) {
     CK(gpu_alloc(&st->cout, (size_t)st->nch * 8));
     CK(gpu_alloc(&st->cout2, (size_t)st->nch * 8));
     CK(gpu_alloc(&st->done, sizeof(unsigned)));
-    CK(gpu_alloc(&st->rctr, 2 * sizeof(unsigned long long)));
-    CK(gpu_alloc(&st->flags, (size_t)(st->nchw / CARRY_T) * sizeof(unsigned)));
     CK(gpu_alloc(&st->bcar, (size_t)(st->nchw / CARRY_T) * 8));
     CK(gpu_alloc(&st->err, sizeof(int)));
     state_clear(st);
@@ -1929,8 +1917,6 @@ static void release(cuda_state *st) {
     pool_put(st->tuti);
     if (st->tp) tp_tw_release(st);
     pool_put(st->done);
-    pool_put(st->rctr);
-    pool_put(st->flags);
     pool_put(st->bcar);
     pool_put(st->err);
     if (st->nsqg || st->pgraph) {
@@ -2160,15 +2146,15 @@ template <int NP>
 static void launch_reduce(kite_ctx *ctx, cuda_state *st, uint64_t *z, uint32_t nb) {
     if (st->tp == 3)
         k_reduce3<<<nb, RED_N, 0, st->s>>>(st->wk, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r,
-                                           st->Lw, ctx->n, st->bcar, st->flags, st->rctr, st->err);
+                                           st->Lw, ctx->n, st->bcar, st->err);
     else if (st->tp)
         k_reduce<true, NP><<<nb, RED_N, 0, st->s>>>(
             st->wk, NULL, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r, st->Lw, ctx->n,
-            st->crt_inv, st->crt_invs, st->bcar, st->flags, st->rctr, st->err);
+            st->crt_inv, st->crt_invs, st->bcar, st->err);
     else
         k_reduce<false, NP><<<nb, RED_N, 0, st->s>>>(NULL, z, st->P, st->M, st->d,
                                                      (int64_t)ctx->k, st->b, st->r, st->Lw, ctx->n,
-                                                     0, 0, st->bcar, st->flags, st->rctr, st->err);
+                                                     0, 0, st->bcar, st->err);
 }
 
 // The product is in st->wk (two primes, residues) or x->g (Goldilocks, centred coefficients):
@@ -2183,6 +2169,13 @@ static void reduce_product(kite_ctx *ctx, kite_num *x) {
     case 5: launch_reduce<5>(ctx, st, z, nb); break;
     default: launch_reduce<6>(ctx, st, z, nb); break;
     }
+    const uint32_t nt = nb >= 1024 ? 1024 : (nb + 31) / 32 * 32;
+    if (st->tp == 1)  // two primes: tdig_t digits
+        k_carry_fold2<<<1, nt, 0, st->s>>>((tdig_t *)st->r, st->Lw, st->M, st->b, st->d, ctx->n,
+                                           (int64_t)ctx->k, st->bcar, nb, st->err);
+    else
+        k_carry_fold2<<<1, nt, 0, st->s>>>(st->r, st->Lw, st->M, st->b, st->d, ctx->n, (int64_t)ctx->k,
+                                           st->bcar, nb, st->err);
     x->g = st->r;  // swap the result in; the old buffer becomes scratch
     st->r = z;
 }
