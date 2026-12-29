@@ -926,7 +926,7 @@ At n = 600k a 4090 or 5090 needs about 20 tests at once, and 0.1.47 lost most of
 
 [Kernel times against PRPS 3.0](results/kernels-prps-2026-12-29.md) on a 5070 and a 3070.
 
-1. [x] **Tests at once within 1% of the best, not 3%** (`COUNT_MARGIN`): +1 to 2% on the 5070 at four of five sizes, no change
+1. [x] **Tests at once within 1% of the best, not 3%** (`COUNT_MARGIN`, 0.1.49): +1 to 2% on the 5070 at four of five sizes, no change
    on the 3070. Each test takes longer.
 2. [x] **Find what a faster carry could gain with several tests at once.** Timing-only builds on a 5070: not waiting for the
    block before gains 0.3 to 0.7%, so 9.4's deferred carry is not worth it for the wait. Dropping the block tickets, ready
