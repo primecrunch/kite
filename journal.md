@@ -2993,3 +2993,9 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - So the deferred carry in PRPS 3.0 is not the thing to copy. Next: time those parts one by one, then try the final fold as a launch of its own.
 - The entry above is stamped 17:40, but was written at about 16:55.
 - Blog angle: the obvious suspect, a loop that spins waiting for its neighbour, cost almost nothing. A build that gives wrong answers on purpose showed that in 15 minutes, before anyone designed a fix.
+
+## 2026-12-29 17:50 UTC: a separate launch for the final fold gives back what it saves
+- Moved the carries between blocks and fold 2 out of the carry kernel into a small launch after it, so blocks need no order, flags or last-block count. On orca's 5070 with several tests at once: +1.7% at 600k, +1.4% at 1.29M, nothing at 1.9M and 10M. Not adopted; kept on branch cuda-carry-patch.
+- Timing-only builds put the last-block count and fold 2 at 3 to 5%, and the block order and waiting at 1 to 2%.
+- The first version failed seven of the eight CUDA tests: it tested for two primes as tp == 2, where kite uses 1, and read 32-bit digits as 64-bit ones. The bound checks in the kernel reported it at once.
+- Blog angle: a kernel launch is not free. Removing the work gained up to 5%; moving it elsewhere gained almost none of that.

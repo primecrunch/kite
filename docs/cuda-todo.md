@@ -931,9 +931,10 @@ At n = 600k a 4090 or 5090 needs about 20 tests at once, and 0.1.47 lost most of
 2. [x] **Find what a faster carry could gain with several tests at once.** Timing-only builds on a 5070: not waiting for the
    block before gains 0.3 to 0.7%, so 9.4's deferred carry is not worth it for the wait. Dropping the block tickets, ready
    flags, last-block count and fold 2 as well gains 5 to 6%, at least PRPS's lead at 1.9M and 10M and close to it at 1.29M.
-3. [ ] **Make the block bookkeeping and fold 2 cheaper.** First time each part alone. Then try fold 2 as a small launch of its
-   own after `k_reduce`, which removes the last-block count and its two block barriers. The tickets make sure the block waited
-   on has started, so replacing them needs another guarantee of that.
+3. [x] **Block carries and fold 2 in a small launch after `k_reduce`.** Not adopted (branch `cuda-carry-patch`): +1.7% at 600k,
+   +1.4% at 1.29M, nothing at 1.9M and 10M. The last-block count and fold 2 cost 3 to 5%, tickets and waiting 1 to 2%.
+4. [ ] **Fold 2 inside a kernel that already runs**, such as the start of the next squaring. At most 3 to 5%. First time the
+   last-block count and fold 2 apart. The last squaring needs its own handling.
    **Needs:** 5070, then a 4090 at 600k.
 
 ## Outside kite (primecrunch)

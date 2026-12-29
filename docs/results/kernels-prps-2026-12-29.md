@@ -63,3 +63,18 @@ each. Change in the best rate with several tests at once:
 - Waiting costs under 1%, so deferring the block carry to the next squaring just to avoid the wait is not worth doing.
 - Tickets, flags, the last-block count and fold 2 together cost 5 to 6%. Fold 2 has to be done somewhere, so not all of that
   can be had. How it divides between them was not measured.
+
+## The bookkeeping in two parts, and a launch of its own
+
+The same day on orca's 5070 (250 W), crunch stopped: release toolchain, graphs as kite picks, `-gpu-tests`, fresh caches,
+mirrored order, two runs each. Change in the best rate with several tests at once:
+
+| build | 600,002 | 1,286,601 | 1,900,002 | 10,000,029 |
+| --- | --- | --- | --- | --- |
+| no block tickets, ready flags or waiting (timing only) | +1.9% | +1.4% | +1.3% | +1.5% |
+| no last-block count or fold 2 (timing only) | +4.8% | +3.3% | +4.1% | +5.0% |
+| block carries and fold 2 in a launch of their own | +1.7% | +1.4% | -0.3% | 0.0% |
+
+- The third build is a working design, branch `cuda-carry-patch`. It passes the eight CUDA tests; full tests at production
+  sizes were not run. The extra launch costs most of what it saves, so it is not adopted.
+- The last-block count and fold 2 were only measured together.
