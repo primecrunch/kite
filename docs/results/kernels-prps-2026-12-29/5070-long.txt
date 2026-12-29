@@ -1,0 +1,25 @@
+== prps 5520152 run 1
+squarings about 241457, wall 48.53 us, kernel busy 48.15 us, idle 0.38 us
+    14.00 us/sq  median  13.98  x1.00  grid 640 block 128  void <unnamed>::prps_fast::ntt_tile2048_kernel<(bool)1, (bool)0, (bool)0, (bool)1, (bool)1>(const unsigned int
+    13.83 us/sq  median  13.82  x1.00  grid 256 block 320  void <unnamed>::prps_fast::ntt_top_fused_dif_kernel<(int)6, (int)5, (int)16>(const unsigned int *, unsigned in
+    13.80 us/sq  median  13.79  x1.00  grid 256 block 320  void <unnamed>::prps_fast::ntt_top_fused_dit_kernel<(int)6, (int)5, (int)16, (bool)1>(unsigned int *, unsigned
+     6.53 us/sq  median   6.53  x1.00  grid 539 block 128  void <unnamed>::prps_fast::crt_mont_fold_absorber_kernel<(int)512, (bool)0, (bool)1>(const unsigned int *, con
+== prps 5520152 run 2
+squarings about 241562, wall 48.53 us, kernel busy 48.15 us, idle 0.38 us
+    14.00 us/sq  median  13.98  x1.00  grid 640 block 128  void <unnamed>::prps_fast::ntt_tile2048_kernel<(bool)1, (bool)0, (bool)0, (bool)1, (bool)1>(const unsigned int
+    13.83 us/sq  median  13.82  x1.00  grid 256 block 320  void <unnamed>::prps_fast::ntt_top_fused_dif_kernel<(int)6, (int)5, (int)16>(const unsigned int *, unsigned in
+    13.80 us/sq  median  13.79  x1.00  grid 256 block 320  void <unnamed>::prps_fast::ntt_top_fused_dit_kernel<(int)6, (int)5, (int)16, (bool)1>(unsigned int *, unsigned
+     6.53 us/sq  median   6.53  x1.00  grid 539 block 128  void <unnamed>::prps_fast::crt_mont_fold_absorber_kernel<(int)512, (bool)0, (bool)1>(const unsigned int *, con
+== prps 10000029 run 1
+squarings about 175489, wall 63.62 us, kernel busy 63.24 us, idle 0.38 us
+    25.10 us/sq  median  25.09  x1.00  grid 512 block 256  void <unnamed>::prps_fast::ntt_tile4096_kernel<(bool)1, (bool)0, (bool)0, (bool)1, (bool)1>(const unsigned int
+    14.44 us/sq  median  14.43  x1.00  grid 512 block 256  void <unnamed>::prps_fast::ntt_top_fused_dit_kernel<(int)8, (int)1, (int)16, (bool)1>(unsigned int *, unsigned
+    14.43 us/sq  median  14.43  x1.00  grid 512 block 256  void <unnamed>::prps_fast::ntt_top_fused_dif_kernel<(int)8, (int)1, (int)16>(const unsigned int *, unsigned in
+     9.27 us/sq  median   9.28  x1.00  grid 977 block 128  void <unnamed>::prps_fast::crt_mont_fold_absorber_kernel<(int)512, (bool)0, (bool)1>(const unsigned int *, con
+== prps 10000029 run 2
+squarings about 174584, wall 63.67 us, kernel busy 63.29 us, idle 0.38 us
+    25.12 us/sq  median  25.12  x1.00  grid 512 block 256  void <unnamed>::prps_fast::ntt_tile4096_kernel<(bool)1, (bool)0, (bool)0, (bool)1, (bool)1>(const unsigned int
+    14.45 us/sq  median  14.46  x1.00  grid 512 block 256  void <unnamed>::prps_fast::ntt_top_fused_dit_kernel<(int)8, (int)1, (int)16, (bool)1>(unsigned int *, unsigned
+    14.44 us/sq  median  14.43  x1.00  grid 512 block 256  void <unnamed>::prps_fast::ntt_top_fused_dif_kernel<(int)8, (int)1, (int)16>(const unsigned int *, unsigned in
+     9.27 us/sq  median   9.28  x1.00  grid 977 block 128  void <unnamed>::prps_fast::crt_mont_fold_absorber_kernel<(int)512, (bool)0, (bool)1>(const unsigned int *, con
+LONG DONE

@@ -2980,3 +2980,10 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Known residues with proofs at n = 2.8M to 5.4M, and forced transform shapes at 3.45M: results in the pull request.
 - Not run on Windows.
 - Gotcha: a proof run prints the test's RES64 and then "raw certificate RES64". A script that keeps the last one reports every right answer as wrong, and the same wrong value each time.
+
+## 2026-12-29 17:40 UTC: the carry is now the largest gap to PRPS, and a tighter tests-at-once margin
+- Timed both programs' kernels on a rented 5070 and 3070. For one test, kite's carry takes 2.8 to 4.7 us a squaring more than PRPS 3.0's on the 5070 at every size tried, even at 5.5M where kite is faster overall. In December's first comparison it was the top group; computed twiddles closed most of that.
+- With several tests at once the whole gap is only about 0.4 us a squaring at 1.3M and 1.9M, so a small part of it would do. Next: time a build that skips the wait between blocks, to see what there is to gain before designing anything.
+- The tests-at-once pick is now the fewest within 1% of the best, not 3%. On the 5070 that is 1 to 2% more squarings at 600k, 1.9M, 3.4M and 5.5M, and the same pick at 1.3M. On the 3070 nothing changes. Each test takes longer: 47% at 5.5M, for 3 at once and not 2.
+- Not released. Not run on Windows, a 4090 or a 5090.
+- Blog angle: the bottleneck moved. Speeding up one kernel made a different one the slowest.

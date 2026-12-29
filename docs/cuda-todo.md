@@ -922,6 +922,19 @@ At n = 600k a 4090 or 5090 needs about 20 tests at once, and 0.1.47 lost most of
 
 **Needs:** a run on Windows, where launch graphs are on by default.
 
+## 12. The carry, and tests at once (2026-12-29)
+
+[Kernel times against PRPS 3.0](results/kernels-prps-2026-12-29.md) on a 5070 and a 3070.
+
+1. [x] **Tests at once within 1% of the best, not 3%** (`COUNT_MARGIN`): +1 to 2% on the 5070 at four of five sizes, no change
+   on the 3070. Each test takes longer.
+2. [ ] **Find what a faster carry could gain with several tests at once.** `k_reduce` takes 2.8 to 4.7 us more than PRPS's
+   carry for one test on the 5070. First time a build that skips the wait for the block before (wrong residues, timing
+   only) at the best count. 7.5 put the most it could save one test at 1.5 us; matching PRPS at 1.29M and 1.9M needs about
+   0.4 us a squaring at the best count. Only if that is there, defer the block carry to the next forward pass (9.4), which
+   needs an exact path for the cases where a carry runs further.
+   **Needs:** 5070.
+
 ## Outside kite (primecrunch)
 
 These distort the GPU numbers but are fixed in primecrunch, not here.

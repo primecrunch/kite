@@ -1,0 +1,92 @@
+nsys: /opt/nvidia/nsight-systems/2024.6.2/bin/nsys
+NVIDIA Nsight Systems version 2024.6.2.225-246235244400v0
+NVIDIA GeForce RTX 5070, 250.00 W, 595.99.02
+6
+== kite 1286601 run 1
+squarings about 343039, wall 9.30 us, kernel busy 8.72 us, idle 0.58 us
+     3.03 us/sq  median   6.08  x0.50  grid 58 block 256  void k_reduce<(bool)1, (int)3>(const unsigned int *, const unsigned long *, unsigned int, unsigned int, unsign
+     2.99 us/sq  median   5.98  x0.50  grid 128 block 128  void k_tp<(int)11, (int)1, (int)1, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+     2.69 us/sq  median   2.75  x1.00  grid 128 block 128  void k_tp<(int)6, (int)32, (int)1, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+== prps 1286601 run 1
+squarings about 228051, wall 11.89 us, kernel busy 11.45 us, idle 0.44 us
+     4.34 us/sq  median   4.32  x1.00  grid 128 block 128  void <unnamed>::prps_fast::ntt_tile2048_kernel<(bool)1, (bool)0, (bool)0, (bool)1, (bool)0>(const unsigned int
+     2.56 us/sq  median   2.56  x1.00  grid 479 block 32  void <unnamed>::prps_fast::crt_mont_fold_absorber_kernel<(int)128, (bool)0, (bool)1>(const unsigned int *, con
+     2.32 us/sq  median   2.30  x1.00  grid 128 block 128  void <unnamed>::prps_fast::ntt_top_fused_dif_kernel<(int)6, (int)1, (int)32>(const unsigned int *, unsigned in
+     2.24 us/sq  median   2.27  x1.00  grid 128 block 128  void <unnamed>::prps_fast::ntt_top_fused_dit_kernel<(int)6, (int)1, (int)32, (bool)1>(unsigned int *, unsigned
+== kite 1286601 run 2
+squarings about 344244, wall 9.27 us, kernel busy 8.69 us, idle 0.58 us
+     3.02 us/sq  median   6.05  x0.50  grid 58 block 256  void k_reduce<(bool)1, (int)3>(const unsigned int *, const unsigned long *, unsigned int, unsigned int, unsign
+     2.98 us/sq  median   5.95  x0.50  grid 128 block 128  void k_tp<(int)11, (int)1, (int)1, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+     2.68 us/sq  median   2.72  x1.00  grid 128 block 128  void k_tp<(int)6, (int)32, (int)1, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+== prps 1286601 run 2
+squarings about 226225, wall 11.89 us, kernel busy 11.43 us, idle 0.46 us
+     4.34 us/sq  median   4.32  x1.00  grid 128 block 128  void <unnamed>::prps_fast::ntt_tile2048_kernel<(bool)1, (bool)0, (bool)0, (bool)1, (bool)0>(const unsigned int
+     2.56 us/sq  median   2.56  x1.00  grid 479 block 32  void <unnamed>::prps_fast::crt_mont_fold_absorber_kernel<(int)128, (bool)0, (bool)1>(const unsigned int *, con
+     2.32 us/sq  median   2.30  x1.00  grid 128 block 128  void <unnamed>::prps_fast::ntt_top_fused_dif_kernel<(int)6, (int)1, (int)32>(const unsigned int *, unsigned in
+     2.22 us/sq  median   2.18  x1.00  grid 128 block 128  void <unnamed>::prps_fast::ntt_top_fused_dit_kernel<(int)6, (int)1, (int)32, (bool)1>(unsigned int *, unsigned
+4
+== kite 1900002 run 1
+squarings about 278160, wall 11.47 us, kernel busy 10.89 us, idle 0.58 us
+     4.59 us/sq  median   4.80  x1.00  grid 128 block 192  void k_tp<(int)5, (int)32, (int)3, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+     3.28 us/sq  median   6.56  x0.50  grid 192 block 128  void k_tp<(int)11, (int)1, (int)1, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+     3.02 us/sq  median   6.05  x0.50  grid 85 block 256  void k_reduce<(bool)1, (int)3>(const unsigned int *, const unsigned long *, unsigned int, unsigned int, unsign
+== prps 1900002 run 1
+squarings about 148517, wall 17.70 us, kernel busy 17.21 us, idle 0.49 us
+     6.29 us/sq  median   6.27  x1.00  grid 96 block 256  void <unnamed>::prps_fast::ntt_tile4096_kernel<(bool)1, (bool)0, (bool)0, (bool)1, (bool)0>(const unsigned int
+     4.19 us/sq  median   4.19  x1.00  grid 256 block 96  void <unnamed>::prps_fast::ntt_top_fused_dif_kernel<(int)4, (int)3, (int)32>(const unsigned int *, unsigned in
+     3.51 us/sq  median   3.52  x1.00  grid 256 block 96  void <unnamed>::prps_fast::ntt_top_fused_dit_kernel<(int)4, (int)3, (int)32, (bool)1>(unsigned int *, unsigned
+     3.22 us/sq  median   3.23  x1.00  grid 354 block 64  void <unnamed>::prps_fast::crt_mont_fold_absorber_kernel<(int)256, (bool)0, (bool)1>(const unsigned int *, con
+== kite 1900002 run 2
+squarings about 277802, wall 11.49 us, kernel busy 10.91 us, idle 0.58 us
+     4.60 us/sq  median   4.83  x1.00  grid 128 block 192  void k_tp<(int)5, (int)32, (int)3, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+     3.28 us/sq  median   6.56  x0.50  grid 192 block 128  void k_tp<(int)11, (int)1, (int)1, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+     3.02 us/sq  median   6.05  x0.50  grid 85 block 256  void k_reduce<(bool)1, (int)3>(const unsigned int *, const unsigned long *, unsigned int, unsigned int, unsign
+== prps 1900002 run 2
+squarings about 150772, wall 17.75 us, kernel busy 17.26 us, idle 0.49 us
+     6.30 us/sq  median   6.30  x1.00  grid 96 block 256  void <unnamed>::prps_fast::ntt_tile4096_kernel<(bool)1, (bool)0, (bool)0, (bool)1, (bool)0>(const unsigned int
+     4.21 us/sq  median   4.19  x1.00  grid 256 block 96  void <unnamed>::prps_fast::ntt_top_fused_dif_kernel<(int)4, (int)3, (int)32>(const unsigned int *, unsigned in
+     3.52 us/sq  median   3.52  x1.00  grid 256 block 96  void <unnamed>::prps_fast::ntt_top_fused_dit_kernel<(int)4, (int)3, (int)32, (bool)1>(unsigned int *, unsigned
+     3.23 us/sq  median   3.23  x1.00  grid 354 block 64  void <unnamed>::prps_fast::crt_mont_fold_absorber_kernel<(int)256, (bool)0, (bool)1>(const unsigned int *, con
+2
+== kite 5520152 run 1
+squarings about 156313, wall 20.41 us, kernel busy 19.82 us, idle 0.58 us
+     8.40 us/sq  median   8.67  x1.00  grid 192 block 320  void k_tp<(int)5, (int)32, (int)5, (int)3, long>(unsigned int *, const T5 *, unsigned int, const uint2 *, cons
+     6.53 us/sq  median  13.06  x0.50  grid 480 block 128  void k_tp<(int)11, (int)1, (int)1, (int)3, long>(unsigned int *, const T5 *, unsigned int, const uint2 *, cons
+     4.89 us/sq  median   9.79  x0.50  grid 150 block 256  k_reduce3(const unsigned int *, unsigned int, unsigned int, unsigned int, long, unsigned int, unsigned long *,
+== prps 5520152 run 1
+Collecting data...
+Generating '/tmp/nsys-report-4457.qdstrm'
+Generated:
+    /root/work/run/../prof/prps-5520152-1.nsys-rep
+== kite 5520152 run 2
+squarings about 156346, wall 20.40 us, kernel busy 19.82 us, idle 0.58 us
+     8.39 us/sq  median   8.67  x1.00  grid 192 block 320  void k_tp<(int)5, (int)32, (int)5, (int)3, long>(unsigned int *, const T5 *, unsigned int, const uint2 *, cons
+     6.53 us/sq  median  13.06  x0.50  grid 480 block 128  void k_tp<(int)11, (int)1, (int)1, (int)3, long>(unsigned int *, const T5 *, unsigned int, const uint2 *, cons
+     4.90 us/sq  median   9.79  x0.50  grid 150 block 256  k_reduce3(const unsigned int *, unsigned int, unsigned int, unsigned int, long, unsigned int, unsigned long *,
+== prps 5520152 run 2
+Collecting data...
+Generating '/tmp/nsys-report-3819.qdstrm'
+Generated:
+    /root/work/run/../prof/prps-5520152-2.nsys-rep
+2
+== kite 10000029 run 1
+squarings about 88555, wall 36.00 us, kernel busy 35.43 us, idle 0.57 us
+    15.12 us/sq  median  15.26  x1.00  grid 256 block 512  void k_tp<(int)8, (int)32, (int)1, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+    13.31 us/sq  median  26.59  x0.50  grid 512 block 256  void k_tp<(int)12, (int)1, (int)1, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+     7.00 us/sq  median  13.98  x0.50  grid 489 block 256  void k_reduce<(bool)1, (int)3>(const unsigned int *, const unsigned long *, unsigned int, unsigned int, unsign
+== prps 10000029 run 1
+Collecting data...
+Generating '/tmp/nsys-report-639c.qdstrm'
+Generated:
+    /root/work/run/../prof/prps-10000029-1.nsys-rep
+== kite 10000029 run 2
+squarings about 88961, wall 35.84 us, kernel busy 35.27 us, idle 0.57 us
+    15.05 us/sq  median  15.17  x1.00  grid 256 block 512  void k_tp<(int)8, (int)32, (int)1, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+    13.25 us/sq  median  26.50  x0.50  grid 512 block 256  void k_tp<(int)12, (int)1, (int)1, (int)2, int>(unsigned int *, const T5 *, unsigned int, const uint2 *, const
+     6.96 us/sq  median  13.92  x0.50  grid 489 block 256  void k_reduce<(bool)1, (int)3>(const unsigned int *, const unsigned long *, unsigned int, unsigned int, unsign
+== prps 10000029 run 2
+Collecting data...
+Generating '/tmp/nsys-report-a714.qdstrm'
+Generated:
+    /root/work/run/../prof/prps-10000029-2.nsys-rep
+KERN DONE
