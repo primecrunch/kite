@@ -61,7 +61,10 @@ residue right (`whole-5070.jsonl`, `whole-4090.jsonl`):
 - On the 4090 the count picked varies as much from run to run as between the margins at 600k, 1.29M and 1.9M. It was 7
   against 8 at 3.42M, and 5, 4 against 5, 5 at 5.52M; those two sizes were not run as whole tests.
 - Two of the twelve 600k batches on the 5070 took 13 and 32 s longer than the others, at lower power, one at each count
-  (2.578 s a test with 17, 2.288 with 16). Not explained. The first set of four, with one of them in it, was run again and
+  (2.578 s a test with 17, 2.288 with 16). In both, crunch
+  had been stopped 120 s before some moment in the batch, which is when its idle kite host exits and frees its GPU memory
+  (`HOST_IDLE`). That is the likely cause, but not shown: a second host exiting next to crunch's tests at n = 2.3M, which run
+  without graphs, cost nothing. The first set of four, with one of them in it, was run again and
   the table has the second set.
 
 ## What a cheaper carry could gain

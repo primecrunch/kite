@@ -3003,3 +3003,7 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 ## 2026-12-29 19:45 UTC: the 1% margin on whole tests
 - Whole tests with proofs on orca's 5070 confirm it: 1.2% more an hour at 600k and 2% at 1.9M, 3.42M and 5.52M. On a rented 4090 (380 W) about 2% at 600k, within its noise, and no change at 1.9M. All 1,004 tests gave the right residue.
 - Two batches at 600k on the 5070 stalled for 13 and 32 s, one at each count. Cause not known.
+
+## 2026-12-29 19:55 UTC: the two stalls at 600k
+- Both came in the batch during which crunch's idle host exited, 120 s after crunch stopped. A second host exiting next to crunch's tests at 2.3M cost nothing, so it is the likely cause, not a proven one. Timing runs now wait for that host to go.
+- In crunch's log, 12 of 6,250 GPU tests below n = 800k were slow on 28 and 29 December, none of them on the 29th. On 20 to 23 December, with older versions, slow tests cost 3 to 4% of test time; why was not looked into.

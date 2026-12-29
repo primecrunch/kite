@@ -23,7 +23,8 @@ ssh orca 'nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=
           nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader; pgrep -af "bin/crunch|kite-prst"'
 ```
 
-If crunch or a `kite-prst -host` is there, ask Andy to stop crunch for the duration. Say when the
+If crunch or a `kite-prst -host` is there, ask Andy to stop crunch for the duration. Crunch's host stays for 120 s after its
+last test: wait until it has gone, as both stalls of 2026-12-29 (13 and 32 s) came in the batch where it exited. Say when the
 work is done so it can be restarted.
 
 Tools on orca: CUDA 13.1 (`/usr/local/cuda/bin`), compute-sanitizer, Nsight Compute (`ncu`,
