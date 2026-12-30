@@ -937,6 +937,17 @@ At n = 600k a 4090 or 5090 needs about 20 tests at once, and 0.1.47 lost most of
    last-block count and fold 2 apart. The last squaring needs its own handling.
    **Needs:** 5070, then a 4090 at 600k.
 
+## 13. Fewer instructions in the inverse transform (2026-12-30)
+
+1. [x] **Lazy reduction in `tp_dit`** ([results](results/lazy-inverse-2026-12-30.md), branch `cuda-lazy-inverse`): with two primes +2.8
+   to 3.6% on the 5070 and +2.1 to 3.0% on a 4090, with several tests at once; with three primes about 1% or less.
+   Known residues to n = 10M and `ctest -R cuda` pass on the 4090. **Needs:** Windows.
+2. [x] **8 digits a thread in `k_reduce3`.** Not adopted, patch kept with the results. +1.9 to 3.0% on the 5070 together with 1, but on a
+   4090 it is 6 to 28% slower at the same count from 4 to 24 tests at n = 600k and only wins (+3 to 4%) with 28 or 29. At 5.5M it loses 0.5%.
+   With two primes it gained nothing.
+3. [ ] **Fold 2 by a stored reciprocal.** It does six 64-bit divisions by k every squaring, and k is fixed for a test. Try it before
+   12.4, which moves fold 2 elsewhere.
+
 ## Outside kite (primecrunch)
 
 These distort the GPU numbers but are fixed in primecrunch, not here.

@@ -1,0 +1,8 @@
+two primes | both | seed 1230, graphs off: 35 tests of 35 candidates, 12 at once, 170 s, 0 failed
+three primes | both | seed 1230, graphs off: 35 tests of 35 candidates, 12 at once, 88 s, 0 failed
+two primes, low group 2^12 | both | seed 1230, graphs off: 35 tests of 35 candidates, 12 at once, 91 s, 0 failed
+two primes, low group 2^8 | both | seed 1230, graphs off: 23 tests of 23 candidates, 12 at once, 25 s, 0 failed
+two primes, radix stage apart | both | seed 1230, graphs off: 31 tests of 31 candidates, 12 at once, 62 s, 0 failed
+two primes | lazy | seed 1230, graphs off: 31 tests of 31 candidates, 12 at once, 58 s, 0 failed
+two primes | d8 | seed 1230, graphs off: 31 tests of 31 candidates, 12 at once, 60 s, 0 failed
+done

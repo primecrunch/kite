@@ -1,0 +1,61 @@
+== quick, both changes
+tp graphs 0 | seed 1230, graphs off: 35 tests of 35 candidates, 16 at once, 77 s, 0 failed
+tp graphs 1 | seed 1230, graphs on: 35 tests of 35 candidates, 16 at once, 67 s, 0 failed
+tp3 graphs 0 | seed 1230, graphs off: 35 tests of 35 candidates, 16 at once, 82 s, 0 failed
+tp3 graphs 1 | seed 1230, graphs on: 35 tests of 35 candidates, 16 at once, 74 s, 0 failed
+finished
+
+== lazy inverse alone, then the long tests of each build, then ctest on the final source
+== (the WRONG 1005*2^10000029-1 is a duplicate that was stopped, not a residue)
+Wed Dec 30 12:19:04 UTC 2026
+== small
+tp3 graphs 0 | seed 1230, graphs off: 35 tests of 35 candidates, 16 at once, 371 s, 0 failed
+tp3 graphs 1 | seed 1230, graphs on: 35 tests of 35 candidates, 16 at once, 243 s, 0 failed
+tp graphs 0 | seed 1230, graphs off: 35 tests of 35 candidates, 16 at once, 425 s, 0 failed
+tp graphs 1 | seed 1230, graphs on: 35 tests of 35 candidates, 16 at once, 294 s, 0 failed
+finished
+== long, both changes
+own choice
+ok    9987*2^1900002-1 3A43C0BF1DFF466A
+ok    6767*2^2200010-1 A89C2AE7D5FD6B31
+ok    9987*2^2800020-1 C9EA6EF37325E549
+ok    1129*2^3200095-1 E918A0D37EDFB55D
+ok    1129*2^3450009-1 405CDC474ED99403
+ok    2027*2^4200050-1 A9ECD4951D56D4AD
+ok    1005*2^5400024-1 ABB445ADE17EE08A
+ok    1005*2^5520152-1 93146BC2C2811B82
+ok    6883*2^6900111-1 45338388DD8D4322
+WRONG 1005*2^10000029-1 got '', expected D3DA25136E1298F7
+ok    6883*2^8300511-1 18F0E7C690673C4F
+10 of 11 residues match
+== long, lazy only
+ok    1005*2^5400024-1 ABB445ADE17EE08A
+ok    6883*2^8300511-1 18F0E7C690673C4F
+ok    1005*2^10000029-1 D3DA25136E1298F7
+3 of 3 residues match
+finished
+== ctest
+[100%] Built target kite-prst
+Test project /root/kite-final/build
+    Start 23: gmp_cuda_backend
+1/8 Test #23: gmp_cuda_backend .................   Passed   18.67 sec
+    Start 24: gmp_cuda_graphs
+2/8 Test #24: gmp_cuda_graphs ..................   Passed   17.47 sec
+    Start 25: known_residues_cuda
+3/8 Test #25: known_residues_cuda ..............   Passed  726.43 sec
+    Start 26: gerbicz_fault_cuda
+4/8 Test #26: gerbicz_fault_cuda ...............   Passed    8.15 sec
+    Start 27: tail_fault_cuda
+5/8 Test #27: tail_fault_cuda ..................   Passed    6.88 sec
+    Start 28: llr_prime_3_26459_cuda
+6/8 Test #28: llr_prime_3_26459_cuda ...........   Passed    3.76 sec
+    Start 29: headroom_cuda
+7/8 Test #29: headroom_cuda ....................   Passed  165.56 sec
+    Start 30: llr_composite_9357_20000_cuda
+8/8 Test #30: llr_composite_9357_20000_cuda ....   Passed    4.77 sec
+
+100% tests passed, 0 tests failed out of 8
+
+Total Test time (real) = 951.68 sec
+exit 0
+finished

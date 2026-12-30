@@ -1,0 +1,126 @@
+--- a/src/cuda_tp3.cuh
++++ b/src/cuda_tp3.cuh
+@@ -38,13 +38,24 @@
+ // k_reduce for three primes. Both halves of fold 1 go into one 128-bit value a digit,
+ // y_j = k*z_j + 2^d*z_(j+M) (below 2^119 + 2^125, as k < 2^30 and d < b <= 37), which is then cut
+ // into 4 balanced b-bit pieces, b >= 30. See k_reduce for the carry, the block order and fold 2.
+-__global__ void RED_BOUNDS
++// 8 digits a thread and 128 threads a block, where k_reduce has 4 and 256: each thread cuts the 3
++// digits below its own as well, so fewer threads repeat less of that. RTX 5070, best tests at once: +1.5%
++// at n = 5.5M and +1.8% at 600k; the same in k_reduce gained nothing.
++#define RED3_N (CARRY_NT / 2)
++#define RED3_D (RED_T / RED3_N)
++static_assert(RED3_D == 8, "k_reduce3 stores a thread's RED3_D digits as 16-byte vectors");
++#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 800
++#define RED3_BOUNDS __launch_bounds__(RED3_N)
++#else
++#define RED3_BOUNDS __launch_bounds__(RED3_N, 5)
++#endif
++__global__ void RED3_BOUNDS
+     k_reduce3(const uint32_t *w, uint32_t P, uint32_t M, uint32_t d, int64_t k, uint32_t b,
+               uint64_t *rv, uint32_t lim, uint64_t n, int64_t *bcar, unsigned *flags,
+               unsigned long long *ctr, int *err) {
+-    constexpr int NP = 4, W = RED_D + NP - 1;
++    constexpr int NP = 4, W = RED3_D + NP - 1;
+     __shared__ uint64_t yl[RS(RED_H + RED_T)];
+-    __shared__ int64_t yh[RS(RED_H + RED_T)], wc[RED_N / 32];
++    __shared__ int64_t yh[RS(RED_H + RED_T)], wc[RED3_N / 32];
+     __shared__ unsigned long long tk;
+     __shared__ bool last;
+     const uint32_t t = threadIdx.x, lane = t & 31, nb = gridDim.x;
+@@ -54,12 +65,12 @@
+     const unsigned gen = (unsigned)(tk / nb) + 1;
+     const size_t base = (size_t)blk * RED_T;
+     // y at shared e = RED_H + digit, and in a last round the RED_H digits below the block
+-    uint32_t a[RED_D + 1][6];
+-    bool lo_on[RED_D + 1], hi_on[RED_D + 1];
++    uint32_t a[RED3_D + 1][6];
++    bool lo_on[RED3_D + 1], hi_on[RED3_D + 1];
+ #pragma unroll
+-    for (int q = 0; q <= RED_D; q++) {
+-        bool on = q < RED_D || (t < RED_H && blk > 0);
+-        size_t j = base + (q < RED_D ? t + q * RED_N : t) - (q < RED_D ? 0 : RED_H);
++    for (int q = 0; q <= RED3_D; q++) {
++        bool on = q < RED3_D || (t < RED_H && blk > 0);
++        size_t j = base + (q < RED3_D ? t + q * RED3_N : t) - (q < RED3_D ? 0 : RED_H);
+         lo_on[q] = on && j < M;
+         hi_on[q] = on && j + M < P;
+ #pragma unroll
+@@ -69,9 +80,9 @@
+         }
+     }
+ #pragma unroll
+-    for (int q = 0; q <= RED_D; q++) {
+-        if (q == RED_D && t >= RED_H) break;
+-        const uint32_t e = q < RED_D ? RED_H + t + q * RED_N : t;
++    for (int q = 0; q <= RED3_D; q++) {
++        if (q == RED3_D && t >= RED_H) break;
++        const uint32_t e = q < RED3_D ? RED_H + t + q * RED3_N : t;
+         // residues of 0 give 0, so the digits that are off need no branch
+         const s128 z = tp_crt3(a[q][0], a[q][1], a[q][2]), h = tp_crt3(a[q][3], a[q][4], a[q][5]);
+         const s128 kz = {z.lo * (uint64_t)k, z.hi * k + (int64_t)__umul64hi(z.lo, (uint64_t)k)};
+@@ -82,13 +93,13 @@
+         yh[RS(e)] = y.hi;
+     }
+     __syncthreads();
+-    // This thread's RED_D digits: the pieces of y at them and the 3 below. u[RED_D..] are the
++    // This thread's RED3_D digits: the pieces of y at them and the 3 below. u[RED3_D..] are the
+     // digits above, which only the block's top thread keeps (the check at lim). Then carried.
+     const int64_t half = 1ll << (b - 1), B = 1ll << b, mask = B - 1;
+     s128 bias = s128_of(half);  // half in each of the 3 low pieces
+     bias = s128_add(bias, s128_shl(s128_of(half), b));
+     bias = s128_add(bias, s128_shl(s128_of(half), 2 * b));
+-    const uint32_t m0 = RED_H + t * RED_D - (NP - 1);
++    const uint32_t m0 = RED_H + t * RED3_D - (NP - 1);
+     int64_t u[W];
+ #pragma unroll
+     for (int i = 0; i < W; i++) u[i] = 0;
+@@ -104,21 +115,21 @@
+     }
+     int64_t c = 0;
+ #pragma unroll
+-    for (int q = 0; q < RED_D; q++) {
++    for (int q = 0; q < RED3_D; q++) {
+         int64_t x = u[q] + c;
+         c = (x + half) >> b;
+         u[q] = x - c * B;
+     }
+     int64_t cin = __shfl_up_sync(~0u, c, 1);
+     if (lane == 31) wc[t >> 5] = c;
+-    if (t == RED_N - 1) {
++    if (t == RED3_N - 1) {
+         bcar[blk] = c;
+         __threadfence();
+         atomicExch(&flags[blk], gen);
+         if (base + RED_T >= lim) {  // the digits above lim, from the top pieces, must come to 0
+             int64_t nz = 0;
+ #pragma unroll
+-            for (int q = RED_D; q < W; q++) {
++            for (int q = RED3_D; q < W; q++) {
+                 int64_t x = u[q] + c;
+                 c = (x + half) >> b;
+                 nz |= x - c * B;
+@@ -143,9 +154,9 @@
+     // digits above are zero), so it is added without splitting.
+     if (c > 2 || c < -2) atomicOr(err, 16);
+     u[0] += c;
+-    ulonglong2 *o = (ulonglong2 *)(rv + base + t * RED_D);
+-    o[0] = make_ulonglong2((uint64_t)u[0], (uint64_t)u[1]);
+-    o[1] = make_ulonglong2((uint64_t)u[2], (uint64_t)u[3]);
++    ulonglong2 *o = (ulonglong2 *)(rv + base + t * RED3_D);
++#pragma unroll
++    for (int i = 0; i < RED3_D / 2; i++) o[i] = make_ulonglong2((uint64_t)u[2 * i], (uint64_t)u[2 * i + 1]);
+     __threadfence();
+     __syncthreads();
+     if (t == 0) last = atomicAdd(&ctr[1], 1ull) % nb == nb - 1;
+--- a/src/cuda.cu
++++ b/src/cuda.cu
+@@ -2159,7 +2159,7 @@
+ template <int NP>
+ static void launch_reduce(kite_ctx *ctx, cuda_state *st, uint64_t *z, uint32_t nb) {
+     if (st->tp == 3)
+-        k_reduce3<<<nb, RED_N, 0, st->s>>>(st->wk, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r,
++        k_reduce3<<<nb, RED3_N, 0, st->s>>>(st->wk, st->P, st->M, st->d, (int64_t)ctx->k, st->b, st->r,
+                                            st->Lw, ctx->n, st->bcar, st->flags, st->rctr, st->err);
+     else if (st->tp)
+         k_reduce<true, NP><<<nb, RED_N, 0, st->s>>>(
