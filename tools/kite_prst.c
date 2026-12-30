@@ -963,20 +963,21 @@ static int admit(int limit, volatile int *abort_flag) {
 // How many tests of this size to run at once (kite_gpu_tests). A size that kite has yet to
 // measure is measured with the GPU to itself: admissions stop and the tests running finish
 // first, because work alongside makes every count above one look better than it is. That waits
-// as long as those tests have left, once per transform length and kite version. 0 if the asking
-// test is stopped first.
-static int host_tests(uint64_t k, uint64_t n, volatile int *abort_flag) {
-    int t = kite_gpu_tests_known(k, n);
+// as long as those tests have left, once per transform length and kite version, or twice when again
+// is set (kite_gpu_tests_again). 0 if the asking test is stopped first.
+static int host_tests(uint64_t k, uint64_t n, int again, volatile int *abort_flag) {
+    int (*known)(uint64_t, uint64_t) = again ? kite_gpu_tests_again_known : kite_gpu_tests_known;
+    int t = known(k, n);
     if (t > 0) return t;
     pthread_mutex_lock(&adm_mu);
     // one measurement at a time; by its turn another may have measured this size
     while (!*abort_flag && adm_measuring) adm_wait();
-    if (!*abort_flag && (t = kite_gpu_tests_known(k, n)) <= 0) {
+    if (!*abort_flag && (t = known(k, n)) <= 0) {
         adm_measuring = 1;
         while (adm_running && !*abort_flag) adm_wait();
         if (!*abort_flag) {
             pthread_mutex_unlock(&adm_mu);
-            t = kite_gpu_tests(k, n);
+            t = again ? kite_gpu_tests_again(k, n) : kite_gpu_tests(k, n);
             pthread_mutex_lock(&adm_mu);
         }
         adm_measuring = 0;
@@ -984,6 +985,10 @@ static int host_tests(uint64_t k, uint64_t n, volatile int *abort_flag) {
     }
     pthread_mutex_unlock(&adm_mu);
     return *abort_flag ? 0 : t;
+}
+// -gpu-tests K N, or -gpu-tests K N again
+static int gpu_tests_question(int argc, char **argv) {
+    return (argc == 4 || (argc == 5 && !strcmp(argv[4], "again"))) && !strcmp(argv[1], "-gpu-tests");
 }
 static void release_slot(int limit) {
     pthread_mutex_lock(&adm_mu);
@@ -1060,7 +1065,7 @@ static void *stop_watch(void *arg) {
 }
 
 // One client: request = count, then count strings (length, bytes): the client's directory,
-// then its arguments, a test's or -gpu-tests K N's.
+// then its arguments, a test's or -gpu-tests K N [again]'s.
 static void *serve(void *arg) {
     int fd = (int)(intptr_t)arg;
     sess *w = calloc(1, sizeof *w);
@@ -1088,15 +1093,15 @@ static void *serve(void *arg) {
     args A;
     char *saved = argv[0];
     argv[0] = "kite-prst";  // argv[1..] as the client had them
-    if (cnt == 4 && !strcmp(argv[1], "-gpu-tests")) {
+    if (gpu_tests_question((int)cnt, argv)) {
         int t = is_gpu() ? host_tests(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10),
-                                      &w->abort_flag)
+                                      cnt == 5, &w->abort_flag)
                          : 1;
         out("%d\n", t);
         rc = t > 0 ? 0 : 1;
     } else if (parse(&A, (int)cnt, argv) == 0 && !A.version) {
         int limit = 1 << 30;  // CPU tests: the client's own thread count already limits them
-        if (is_gpu() && (A.fermat || A.llr) && !A.fft_info) limit = host_tests(A.k, A.n, &w->abort_flag);
+        if (is_gpu() && (A.fermat || A.llr) && !A.fft_info) limit = host_tests(A.k, A.n, 0, &w->abort_flag);
         if (limit > 0 && admit(limit, &w->abort_flag) == 0) {
             rc = run_test(&A);
             release_slot(limit);
@@ -1389,6 +1394,8 @@ static int client_main(const char *path, int argc, char **argv) {
 // once (kite_gpu_tests; measured the first time, about 15 s), asked of the host when
 // KITE_HOST is set, so that a size is measured with the GPU to itself (host_tests). For a client
 // deciding whether and how to use its GPUs.
+// -gpu-tests K N again also measures a size a second time, once, if the first was an hour or more ago
+// (kite_gpu_tests_again).
 static int gpu_info(void) {
     kite_gpu_device d[64];
     const char *why = "";
@@ -1412,10 +1419,11 @@ int main(int argc, char **argv) {
 #endif
     if (argc == 3 && !strcmp(argv[1], "-host")) return host_main(argv[2]);
     if (argc == 2 && !strcmp(argv[1], "-gpu-info")) return gpu_info();
-    if (argc == 4 && !strcmp(argv[1], "-gpu-tests")) {
+    if (gpu_tests_question(argc, argv)) {
         const char *host = getenv("KITE_HOST");
         if (host && *host) return client_main(host, argc, argv);
-        printf("%d\n", kite_gpu_tests(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10)));
+        uint64_t k = strtoull(argv[2], NULL, 10), n = strtoull(argv[3], NULL, 10);
+        printf("%d\n", argc == 5 ? kite_gpu_tests_again(k, n) : kite_gpu_tests(k, n));
         return 0;
     }
     args A;
