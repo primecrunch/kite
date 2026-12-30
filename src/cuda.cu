@@ -1780,6 +1780,8 @@ static int three_worth(const cuda_state *two, const cuda_state *three) {
 // Set while kite_cuda_best_tests times one field against another: 1 or 3 makes every new context
 // use it; -1 otherwise.
 static int field_force = -1;
+// Set while kite_cuda_best_tests measures a size again: a field already settled has its rival back.
+static bool measuring_again = false;
 
 // The field kite_ctx_new uses for ctx's k and n: 1 two primes, 3 three, 0 Goldilocks, or -1 when it has
 // yet to be measured on this GPU, key being what to cache the choice under. KITE_CUDA_FIELD=tp,
@@ -1805,7 +1807,7 @@ static int field_choice(const kite_ctx *ctx, char *key, size_t len, int *rival) 
     for (char *c = key; *c; c++)
         if (*c == ' ') *c = '_';
     int settled, f = cache_lookup(key, &settled);
-    if (w3 && f > 0 && !settled) *rival = f == 3 ? 1 : 3;
+    if (w3 && f > 0 && (!settled || measuring_again)) *rival = f == 3 ? 1 : 3;
     return f;
 }
 
@@ -2876,10 +2878,9 @@ static void tests_key(const cuda_state *st, char *key, size_t len) {
 }
 // The graph choice, a line of its own in the same file: "<tests key>|graphs <on|off> <rate off>
 // <rate on>", the best squarings a second of each. 1 on, 0 off, -1 absent.
-static int graph_lookup(const cuda_state *st) {
-    char key[400], path[512], line[1024], kk[420], v[8];
-    tests_key(st, key, sizeof key);
-    strncat(key, "|graphs", sizeof key - strlen(key) - 1);
+static int graph_lookup_key(const char *tests) {
+    char key[420], path[512], line[1024], kk[420], v[8];
+    snprintf(key, sizeof key, "%s|graphs", tests);
     FILE *f = tests_path(path, sizeof path) ? fopen(path, "r") : NULL;
     if (!f) return -1;
     int r = -1;
@@ -2887,6 +2888,11 @@ static int graph_lookup(const cuda_state *st) {
         if (sscanf(line, "%419s %7s", kk, v) == 2 && !strcmp(kk, key)) r = !strcmp(v, "on");
     fclose(f);
     return r;
+}
+static int graph_lookup(const cuda_state *st) {
+    char key[400];
+    tests_key(st, key, sizeof key);
+    return graph_lookup_key(key);
 }
 static int tests_lookup(const char *key) {  // 0 when absent
     char path[512], line[1024], kk[400];
@@ -2899,10 +2905,64 @@ static int tests_lookup(const char *key) {  // 0 when absent
     return best;
 }
 
+// The best rate on the line tests_lookup reads, 0 when there is none.
+static double tests_top(const char *key) {
+    char path[512], line[1024], kk[400];
+    double top = 0;
+    FILE *f = tests_path(path, sizeof path) ? fopen(path, "r") : NULL;
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        int at = 0, used;
+        double r;
+        if (sscanf(line, "%399s %*d%n", kk, &at) != 1 || !at || strcmp(kk, key)) continue;
+        top = 0;
+        for (const char *p = line + at; sscanf(p, "%lf%n", &r, &used) == 1; p += used)
+            if (r > top) top = r;
+    }
+    fclose(f);
+    return top;
+}
+
+// A caller may ask for each transform to be measured a second time (kite_gpu_tests_again),
+// RECHECK_SECS or more after the first, and the better sweep stays. The first is easily spoiled:
+// with something else on an RTX 5070 for 5 s of it, kite picks 6 or 7 tests at n = 600k, not 17 or
+// 18, and does a third less. Up to 0.1.50 that answer stood until the next kite version: an RTX 4070
+// SUPER stayed at 4 where two more like it took 9 and 13 (2026-12-30). Only when asked, because the
+// tests running have to finish first: a benchmark must not have that in its timed part.
+// A line of its own in the same file: "<tests key>|measured <times> <unix time>". No line: nothing
+// to measure again. KITE_CUDA_RECHECK is another number of seconds, 0 for never.
+#define RECHECK_SECS 3600
+static int measured_lookup(const char *key, long long *at) {
+    char path[512], line[1024], kk[420], want[420];
+    int times = 0, t;
+    long long a;
+    snprintf(want, sizeof want, "%s|measured", key);
+    FILE *f = tests_path(path, sizeof path) ? fopen(path, "r") : NULL;
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "%419s %d %lld", kk, &t, &a) == 3 && !strcmp(kk, want)) times = t, *at = a;
+    fclose(f);
+    return times;
+}
+static void measured_store(const char *key) {
+    char path[512];
+    long long at;
+    int times = measured_lookup(key, &at);
+    FILE *f = tests_path(path, sizeof path) ? fopen(path, "a") : NULL;
+    if (!f) return;
+    fprintf(f, "%s|measured %d %lld\n", key, times + 1, (long long)time(NULL));
+    fclose(f);
+}
+static bool recheck_due(const char *key) {
+    const char *e = getenv("KITE_CUDA_RECHECK");
+    long long secs = e && *e ? atoll(e) : RECHECK_SECS, at;
+    return secs > 0 && measured_lookup(key, &at) == 1 && (long long)time(NULL) - at >= secs;
+}
+
 // What kite_cuda_best_tests returns for this size when all of its measurements, the field
 // (cuda_init), graphs or not and the tests at once, are cached; 0 when any still has to be
-// measured. No GPU time.
-extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
+// measured, or with again set, measured a second time (recheck_due). No GPU time.
+extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n, int again) {
     int ndev = 0;
     if (cudaGetDeviceCount(&ndev) != cudaSuccess || ndev == 0) return 0;
     kite_ctx c;
@@ -2918,11 +2978,11 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
     tests_key(&st, key, sizeof key);
     const char *e = getenv("KITE_CUDA_GRAPH");
     if (!(e && *e) && graph_lookup(&st) < 0) return 0;
-    return tests_lookup(key);
+    return again && recheck_due(key) ? 0 : tests_lookup(key);
 }
 
 // The fewest concurrent tests within 1% (COUNT_MARGIN) of the most squarings per second, 1 to
-// TESTS_MAX, measured once per kite version, GPU and transform. Up to 0.1.48 it was within 3%: on
+// TESTS_MAX, measured for each kite version, GPU and transform. Up to 0.1.48 it was within 3%: on
 // an RTX 5070 the change is worth 1 to 2% from n = 600k to 5.5M (17 tests for 16, 5 for 4 at 1.9M, 3
 // for 2 at 5.5M) and nothing at 1.29M, and each test takes longer (2026-12-29). Other work on
 // the GPU makes every count above one look better than it is, so kite-prst's host lets the
@@ -2935,9 +2995,10 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
 // CPU tests were starting. A cold card or a busy CPU in one short run decided the answer.
 //
 // Counts are tried upwards until two in a row beat the best rate so far by less than 1% (or do not
-// fit on the GPU), then the same counts again downwards. Up to 0.1.23 the counts stopped at 6,
-// which the 5070 already wanted at its smallest transform (7% faster than 5, still rising), and
-// which leaves a 5090 or a data-centre card half empty.
+// fit on the GPU), then the same counts again downwards. If the better rates of the two passes no
+// longer end in two such counts, something slowed the first pass there, and it goes on up. Up to
+// 0.1.23 the counts stopped at 6, which the 5070 already wanted at its smallest transform (7% faster
+// than 5, still rising), and which leaves a 5090 or a data-centre card half empty.
 #define TESTS_WARM_SECS 2.0
 #define TESTS_SECS 1.0
 #define GRAPH_MARGIN 1.02
@@ -2946,26 +3007,39 @@ extern "C" int kite_cuda_known_tests(uint64_t k, uint64_t n) {
 // One sweep of the counts as above, with whatever graph_force says: fills rate[1..*last] and
 // returns the best rate.
 static double tests_sweep(uint64_t k, uint64_t n, uint64_t iters, double *rate, int *last) {
-    double top = 0;
-    int flat = 0;  // counts in a row that added under 1%
+    double top;
+    int flat = 0;  // counts in a row, up to the last, that added under 1%
+    bool fits = true;
     *last = 0;
-    while (*last < TESTS_MAX && flat < 2) {
-        int c = ++*last;
-        rate[c] = conc_rate(k, n, c, iters / (uint64_t)c + 50);
-        flat = rate[c] < 1.01 * top ? flat + 1 : 0;
-        if (rate[c] > top) top = rate[c];
-        if (rate[c] == 0) break;  // does not fit
-    }
-    for (int c = *last; c >= 1; c--) {
-        double r = conc_rate(k, n, c, iters / (uint64_t)c + 50);
-        if (r > rate[c]) rate[c] = r;
-        if (rate[c] > top) top = rate[c];
-    }
+    do {
+        int from = *last + 1;
+        top = 0;
+        for (int c = 1; c < from; c++)
+            if (rate[c] > top) top = rate[c];
+        while (fits && *last < TESTS_MAX && flat < 2) {
+            int c = ++*last;
+            rate[c] = conc_rate(k, n, c, iters / (uint64_t)c + 50);
+            flat = rate[c] < 1.01 * top ? flat + 1 : 0;
+            if (rate[c] > top) top = rate[c];
+            fits = rate[c] > 0;
+        }
+        for (int c = *last; c >= from; c--) {
+            double r = conc_rate(k, n, c, iters / (uint64_t)c + 50);
+            if (r > rate[c]) rate[c] = r;
+        }
+        top = 0;
+        flat = 0;
+        for (int c = 1; c <= *last; c++) {
+            flat = rate[c] < 1.01 * top ? flat + 1 : 0;
+            if (rate[c] > top) top = rate[c];
+        }
+    } while (fits && *last < TESTS_MAX && flat < 2);
     return top;
 }
 
 // Sweeps the counts for one transform, with graphs and without (mode -1) or one way only (0, 1),
-// and caches the count picked, *best. Returns the best rate; *used is the way it ran.
+// and caches the count picked, *best. Returns the best rate; *used is the way it ran. Where an
+// earlier sweep of this transform did better, that one stays, and is what this returns.
 static double tests_measure(uint64_t k, uint64_t n, const char *key, uint64_t iters, int mode,
                             int fixed, int *best, int *used) {
     int first = mode >= 0 ? mode : (int)graph_default();
@@ -2987,6 +3061,14 @@ static double tests_measure(uint64_t k, uint64_t n, const char *key, uint64_t it
     *best = 1;
     while (*best < last[g] && rate[g][*best] < COUNT_MARGIN * top[g]) ++*best;
     *used = g;
+    measured_store(key);
+    double was = tests_top(key);
+    int was_graphs = fixed ? g : graph_lookup_key(key);
+    if (was > 0 && was >= top[g] && was_graphs >= 0) {
+        *best = tests_lookup(key);
+        *used = was_graphs;
+        return was;
+    }
     char path[512];
     FILE *f;
     if (tests_path(path, sizeof path) && (f = fopen(path, "a"))) {
@@ -3004,8 +3086,8 @@ static double tests_measure(uint64_t k, uint64_t n, const char *key, uint64_t it
 // its timing can tie or point the wrong way (RTX 5090 at n = 4.4M, 2026-12-27: 28.7 us each for one
 // test, three primes 17% ahead with several). So the rival's counts are swept too, launched the way
 // that suited the first, and the better rate decides.
-extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
-    int best = kite_cuda_known_tests(k, n);
+extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n, int again) {
+    int best = kite_cuda_known_tests(k, n, again);
     if (best > 0) return best;
     kite_opts o;
     memset(&o, 0, sizeof o);
@@ -3014,8 +3096,12 @@ extern "C" int kite_cuda_best_tests(uint64_t k, uint64_t n) {
     if (!ctx) return 1;
     char key[400], fkey[400], path[512];
     tests_key(ST(ctx), key, sizeof key);
+    // Marked before it starts, so that the host of another GPU of this model doesn't do it as well
+    measuring_again = again && recheck_due(key);
+    if (measuring_again) measured_store(key);
     int rival, field = field_choice(ctx, fkey, sizeof fkey, &rival);
-    best = rival >= 0 ? 0 : tests_lookup(key);
+    best = rival >= 0 || measuring_again ? 0 : tests_lookup(key);
+    measuring_again = false;
     double us = best > 0 ? 0 : time_squarings(ctx);
     cuda_state rs;
     memset(&rs, 0, sizeof rs);

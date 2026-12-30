@@ -173,7 +173,8 @@ often run kite instead:
 - Checkpoints and `result.txt` are written to the current directory. An interrupted test (SIGTERM)
   resumes when you run the same command again.
 - `-t T` uses T processor threads. `-gpu-info` lists GPUs, and `-gpu-tests K N` says how many tests of
-  that size to run on the GPU at once.
+  that size to run on the GPU at once. It measures that the first time and keeps the answer;
+  `-gpu-tests K N again` measures once more if that was an hour or more ago, and keeps the better one.
 - Anything kite does not support is handed to PRST, if you put `prst` next to `kite-prst` or set
   `KITE_PRST` to its path.
 

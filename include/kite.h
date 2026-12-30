@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define KITE_VERSION "0.1.50"
+#define KITE_VERSION "0.1.51"
 
 typedef struct kite_ctx kite_ctx;
 typedef struct kite_num kite_num;
@@ -71,6 +71,10 @@ int kite_gpu_tests(uint64_t k, uint64_t n);
 // GPU: what kite_gpu_tests returns when it has nothing to measure for this size, else 0. Takes
 // no GPU time, so a caller can make room on the GPU before asking. 1 without CUDA.
 int kite_gpu_tests_known(uint64_t k, uint64_t n);
+// GPU: the same two, but a size measured only once, an hour or more ago, is measured a second time
+// and the better answer kept, in case something else was using the machine the first time.
+int kite_gpu_tests_again(uint64_t k, uint64_t n);
+int kite_gpu_tests_again_known(uint64_t k, uint64_t n);
 // GPU: a short description of the device a CUDA context runs on, e.g. "NVIDIA GeForce RTX
 // 5070", or NULL for other backends.
 const char *kite_gpu_name(const kite_ctx *ctx);

@@ -948,6 +948,16 @@ At n = 600k a 4090 or 5090 needs about 20 tests at once, and 0.1.47 lost most of
 3. [ ] **Fold 2 by a stored reciprocal.** It does six 64-bit divisions by k every squaring, and k is fixed for a test. Try it before
    12.4, which moves fold 2 elsewhere.
 
+## 14. A spoiled measurement of tests at once (2026-12-30)
+
+1. [x] **Measure each size a second time, and search further** (0.1.51, branch `gpu-tests-recheck`). With another program on an
+   RTX 5070 for 5 s of the measurement, 0.1.50 picks 6 or 7 tests at n = 600k instead of 17 or 18, a third less work, and
+   keeps that until the next version. An RTX 4070 SUPER in production stayed at 4 where two like it took 9 and 13.
+   - `-gpu-tests K N again` measures a size a second time, once, an hour or more after the first, and the better sweep stays.
+     Only when asked: the running tests have to finish first, which a benchmark must not have in its timed part.
+   - A sweep whose better rates are still rising at its last count now goes on. With 48 busy CPU threads for 6 s it
+     picked 16 and 18 where 0.1.50 picked 14 twice. On a quiet machine both builds pick the same at 600k, 1.93M and 5.5M.
+
 ## Outside kite (primecrunch)
 
 These distort the GPU numbers but are fixed in primecrunch, not here.

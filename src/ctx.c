@@ -440,28 +440,34 @@ int kite_exact(const kite_ctx *ctx) { return ctx->ops->exact; }
 uint32_t kite_variant(const kite_ctx *ctx) { return ctx->variant; }
 
 #ifdef KITE_HAVE_CUDA
-int kite_cuda_best_tests(uint64_t k, uint64_t n);
-int kite_cuda_known_tests(uint64_t k, uint64_t n);
+int kite_cuda_best_tests(uint64_t k, uint64_t n, int again);
+int kite_cuda_known_tests(uint64_t k, uint64_t n, int again);
 const char *kite_cuda_device_name(void);
 #endif
-int kite_gpu_tests(uint64_t k, uint64_t n) {
+static int gpu_tests(uint64_t k, uint64_t n, int again) {
 #ifdef KITE_HAVE_CUDA
-    return kite_cuda_best_tests(k, n);
+    return kite_cuda_best_tests(k, n, again);
 #else
     (void)k;
     (void)n;
+    (void)again;
     return 1;
 #endif
 }
-int kite_gpu_tests_known(uint64_t k, uint64_t n) {
+static int gpu_tests_known(uint64_t k, uint64_t n, int again) {
 #ifdef KITE_HAVE_CUDA
-    return kite_cuda_known_tests(k, n);
+    return kite_cuda_known_tests(k, n, again);
 #else
     (void)k;
     (void)n;
+    (void)again;
     return 1;
 #endif
 }
+int kite_gpu_tests(uint64_t k, uint64_t n) { return gpu_tests(k, n, 0); }
+int kite_gpu_tests_known(uint64_t k, uint64_t n) { return gpu_tests_known(k, n, 0); }
+int kite_gpu_tests_again(uint64_t k, uint64_t n) { return gpu_tests(k, n, 1); }
+int kite_gpu_tests_again_known(uint64_t k, uint64_t n) { return gpu_tests_known(k, n, 1); }
 const char *kite_gpu_name(const kite_ctx *ctx) {
 #ifdef KITE_HAVE_CUDA
     if (ctx->ops == &kite_cuda_ops) return kite_cuda_device_name();

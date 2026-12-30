@@ -3030,3 +3030,16 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 
 ## 2026-12-30 16:07 UTC: kite-bench.sh taken off the 0.1.50 release too
 - Its section is out of the release notes, the file is deleted, and `SHA256SUMS` now lists only the three archives, which are unchanged. The `releases/latest/download/kite-bench.sh` address stopped working at once, not at the next release as the entry above says. 0.1.49 and earlier keep their copies.
+
+## 2026-12-30 16:44 UTC: a spoiled measurement of tests at once is no longer kept (branch gpu-tests-recheck)
+- After primecrunch moved to 0.1.50, one RTX 4070 SUPER did 30% less work: 4 tests at once at n = 600k where it had 8 before, and where two others like it took 9 and 13. kite measured the count once per version and kept it, so it would have stayed.
+- Reproduced on orca's 5070: with another program on the GPU for 5 s of the measurement, 0.1.50 picks 6 or 7, not 17 or 18, and does a third less. What disturbed the 4070 SUPER is not known. Busy CPU threads alone cost little: 14 instead of 17.
+- `-gpu-tests K N again` measures each size a second time, once, an hour or more after the first, both fields and both ways of launching, and keeps the better sweep. In the same test it went from 6 to 18 at once, 272k to 405k squarings a second.
+- The first version did this without being asked. A primecrunch benchmark runs for one to two hours after measuring, so the second look would have landed in its timed part. Now the client asks for it, and a benchmark does not.
+- A sweep still rising at its last count now goes on. On a quiet machine nothing changes: the same counts, rates and time at 600k, 1.93M and 5.5M.
+- Blog angle: a program that tunes itself once has to assume that the one time was a good time.
+
+## 2026-12-30 16:50 UTC: kite 0.1.51
+- One change since 0.1.50: a spoiled measurement of tests at once can be put right (entry above). No kernel or arithmetic changes, so speed at a given count is as in 0.1.50.
+- Checked on orca's 5070: `ctest -R cuda`, 26 and 22 whole tests at n = 600k through a host while it measured again, and the same picks as 0.1.50 on a quiet GPU at 600k, 1.93M and 5.5M.
+- Not run: Windows, any card but the 5070, a wait of a real hour (shortened with KITE_CUDA_RECHECK).
