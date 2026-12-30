@@ -3012,3 +3012,14 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Two changes since 0.1.48: tests at once are the fewest within 1% of the best rate, not 3% (#13), and a GPU run prints the length and primes of the transform it uses, not the CPU backends' FFT length (#14).
 - An RTX 5070 finishes 1.2% more whole tests an hour at n = 600k and 2% more at 1.9M, 3.42M and 5.52M. A 4090 is about level.
 - GitHub has had no Mac runners free since 28 December, so the Mac tests were run on an M4 Pro. 0.1.48's own release was never published for the same reason.
+
+## 2026-12-30 11:50 UTC: a lazier inverse transform (branch cuda-lazy-inverse)
+- The inverse transform reduced after every butterfly, where the forward one already waited. Waiting there too makes two-prime squarings 2.8 to 3.6% faster on orca's 5070 and 2.1 to 3.0% on a rented 4090, with several tests at once. Three primes: about 1% or less.
+- Dropped: 8 digits a thread in the three-prime carry. It looked good on the 5070 (+1.9 to 3.0% with the lazy inverse), but on the 4090 at n = 600k it was 6 to 28% slower at the same count from 4 to 24 tests, and only won with 28 or 29. Timing one card would have shipped it.
+- Counting instructions in the compiled kernels, on a Mac in Docker, picked what to try without a GPU. It did not predict the carry: 19% fewer instructions there gained nothing with two primes.
+- Checks and figures: docs/results/lazy-inverse-2026-12-30.md.
+- Blog angle: two changes that each cut about 4% of a squaring's instructions. One is faster on both cards; the other wins on one and mostly loses on the other.
+
+## 2026-12-30 13:04 UTC: kite 0.1.50
+- One change since 0.1.49: the inverse transform reduces later (#18). Against the published 0.1.49 on an RTX 5070, a full release build does 2.6 to 2.9% more squarings a second at n = 1M and 1.93M, 1.2% more at 600k, and is level at 5.52M. A 4090 gains 2.1 to 3.0% with two primes and is about level with three.
+- Not run: Windows on a GPU, an older card such as a 2080 Ti.

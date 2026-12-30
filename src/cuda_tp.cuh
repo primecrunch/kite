@@ -99,8 +99,11 @@ __device__ __forceinline__ void tp_dif(uint32_t *a, Q q) {
                              : tp_sub(u, v, p2);
             }
 }
-// its inverse times L: bit-reversed in, natural out
-template <int L, typename Q>
+// its inverse times L: bit-reversed in (all but a[0] below 2p, a[0] below 4p), natural out. A butterfly
+// brings its inputs below 2p and leaves its outputs below 4p (Harvey's lazy form), so a value that a
+// tp_shoup multiplies next is never reduced for nothing: 128 additions and minimums for 16 points, not
+// 192. FINAL: outputs below 2p, for a caller that does not multiply them by tp_shoup next.
+template <int L, bool FINAL, typename Q>
 __device__ __forceinline__ void tp_dit(uint32_t *a, Q q) {
     const uint32_t p = tp_p(q), p2 = 2 * p;
 #pragma unroll
@@ -110,9 +113,16 @@ __device__ __forceinline__ void tp_dit(uint32_t *a, Q q) {
             if (!(i & h)) {
                 const int e = (16 / (2 * h)) * (i & (h - 1));
                 uint32_t u = a[i], v = a[i + h];
+                if (h > 1 || i == 0) u = tp_r2(u, p2);
                 if (e) v = tp_shoup(v, c_tp_w[q][1][e], c_tp_ws[q][1][e], p);
-                a[i] = tp_r2(u + v, p2);
-                a[i + h] = tp_sub(u, v, p2);
+                else if (h > 1) v = tp_r2(v, p2);
+                if (FINAL && 2 * h == L) {
+                    a[i] = tp_r2(u + v, p2);
+                    a[i + h] = tp_sub(u, v, p2);
+                } else {
+                    a[i] = u + v;
+                    a[i + h] = u - v + p2;
+                }
             }
 }
 
@@ -254,7 +264,7 @@ __device__ __forceinline__ void tp_cols(uint32_t *smt, uint32_t *xb, const D *db
         for (int i = 0; i < 16; i++) a[i] = smt[TSI(16 * tt + i)];
     }
 #pragma unroll
-    for (int r = 0; r < 16; r += RL) tp_dit<RL>(a + r, q);
+    for (int r = 0; r < 16; r += RL) tp_dit<RL, NL == 0>(a + r, q);
     if constexpr (NL == 0) {
 #pragma unroll
         for (int i = 0; i < 16; i++) {
@@ -278,7 +288,8 @@ __device__ __forceinline__ void tp_cols(uint32_t *smt, uint32_t *xb, const D *db
                 uint2 tw = ti[toff + i * M + m];
                 a[i] = tp_shoup(a[i], tw.x, tw.y, p);
             }
-            tp_dit<16>(a, q);
+            if (j == 0) tp_dit<16, true>(a, q);
+            else tp_dit<16, false>(a, q);
 #pragma unroll
             for (int r = 0; r < 16; r++) {
                 if (j == 0 && !STAGED) xb[st * (base + M * r)] = a[r];
