@@ -151,13 +151,6 @@ December 2026:
 
 These need several tests running on the card at once, which the primecrunch client arranges.
 
-To compare kite with PRST on your own Mac (20 to 40 minutes, needs Rosetta):
-
-```sh
-curl -fsSLO https://github.com/primecrunch/kite/releases/latest/download/kite-bench.sh
-sh kite-bench.sh
-```
-
 All the measurements and how they were made: [docs/performance.md](docs/performance.md).
 
 ## Use kite in your own project

@@ -9,12 +9,7 @@ name: Release from version tag
 #   kite-X.Y.Z-windows-amd64-cuda.zip
 #                                   kite-prst.exe for Windows x86-64 with an NVIDIA GPU (driver
 #                                   580+), the binary the Windows primecrunch client embeds
-#   kite-bench.sh                   the benchmark script, pinned to this release's tarball by
-#                                   version and SHA-256, so it downloads and checks it itself
 #   SHA256SUMS
-# Volunteers then need only:
-#   curl -fsSLO https://github.com/primecrunch/kite/releases/latest/download/kite-bench.sh
-#   sh kite-bench.sh
 on:
   push:
     tags: ['v*']
@@ -99,16 +94,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Benchmark script and checksums
+      - name: Checksums
         run: |
           VERSION=${GITHUB_REF_NAME#v}
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          name=kite-$VERSION-macos-arm64
-          sha=$(shasum -a 256 dist/$name.tar.gz | cut -d' ' -f1)
-          sed -e "s/@KITE_RELEASE@/$VERSION/" -e "s/@KITE_SHA256@/$sha/" tools/kite-bench.sh > dist/kite-bench.sh
-          grep -q '@KITE_' dist/kite-bench.sh && { echo "placeholder left in kite-bench.sh"; exit 1; }
-          (cd dist && shasum -a 256 $name.tar.gz kite-$VERSION-linux-amd64-cuda.tar.gz \
-            kite-$VERSION-windows-amd64-cuda.zip kite-bench.sh > SHA256SUMS)
+          (cd dist && shasum -a 256 kite-$VERSION-macos-arm64.tar.gz \
+            kite-$VERSION-linux-amd64-cuda.tar.gz kite-$VERSION-windows-amd64-cuda.zip > SHA256SUMS)
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,17 +107,10 @@ jobs:
           cat > notes.md <<EOF
           kite $VERSION for Apple Silicon Macs (macOS 11 or later).
 
-          To compare kite with PRST 14.0 on your Mac (20-40 minutes; the script downloads both programs and checks them against fixed SHA-256 sums; PRST needs Rosetta):
-
-              curl -fsSLO https://github.com/primecrunch/kite/releases/download/$GITHUB_REF_NAME/kite-bench.sh
-              sh kite-bench.sh
-
-          It writes a Markdown report to paste into the primecrunch forum.
-
           kite-$VERSION-linux-amd64-cuda.tar.gz is kite-prst for Linux x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 580 or newer, glibc 2.34 or newer), run with KITE_BACKEND=cuda.
 
           kite-$VERSION-windows-amd64-cuda.zip is kite-prst.exe for Windows 10 (1803) or later on x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 580 or newer), run with KITE_BACKEND=cuda.
           EOF
           gh release create "$GITHUB_REF_NAME" --title "kite $VERSION" --notes-file notes.md \
             dist/kite-$VERSION-macos-arm64.tar.gz dist/kite-$VERSION-linux-amd64-cuda.tar.gz \
-            dist/kite-$VERSION-windows-amd64-cuda.zip dist/kite-bench.sh dist/SHA256SUMS
+            dist/kite-$VERSION-windows-amd64-cuda.zip dist/SHA256SUMS

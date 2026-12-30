@@ -62,7 +62,7 @@ out of scope.
 
 ### Bound (no engine code)
 
-A `kite-bench` variant that runs 10 tests at 256K with `KITE_T4=table|gen` and `KITE_NTAB=on|off`
+A script that runs 10 tests at 256K with `KITE_T4=table|gen` and `KITE_NTAB=on|off`
 flipped, ABBA, on one of the M2 volunteers' machines (forum thread 82). If any winner differs
 from the M4 default, build it. Expected: nothing on M4, 2–6% on a chip where a policy flips,
 more if ntab flips.
