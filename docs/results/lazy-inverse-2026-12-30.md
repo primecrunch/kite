@@ -67,7 +67,10 @@ All residues were right. "Both changes" has this branch's two-prime code exactly
 | both changes | 5070 | 159 to 1.3M: two and three primes, low groups of 2^8 and 2^12, the radix stage on its own |
 | both changes | 4090 | 140 to 1.3M, and 10 from 1.9M to 8.3M |
 
-- Not run: Windows.
+- The release build on a 5070: 30 known residues to n = 1.0M, eight reference residues from 1.46M to 4.2M, and n = 3.45M with the low
+  group forced to 2^8, 2^10 and 2^12 and with the radix stage on its own.
+- `ctest -LE long` on an M4 Pro, 25 of 25, because GitHub had no Mac runner free for the version bump.
+- Not run: Windows on a GPU; an older card such as a 2080 Ti; five of the 36 reference residues, from 5.4M to 9.97M.
 - A Python model of the 16-point inverse gives the same residues for all three primes, with every value inside its bound.
 
 ## Tried on paper, not adopted
