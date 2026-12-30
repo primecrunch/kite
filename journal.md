@@ -3027,3 +3027,6 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 ## 2026-12-30 15:27 UTC: kite-bench.sh removed (branch remove-kite-bench)
 - The benchmark script from October for volunteers' Macs compared kite with PRST 14.0 at n = 523K and 650K. Its results are in, it only ran on Macs, and those sizes are at or below the bottom of what primecrunch runs now.
 - Releases after 0.1.50 no longer carry it, so the `releases/latest/download/kite-bench.sh` address stops working with the next one. Copies in 0.1.50 and earlier stay. `tools/load-bench.sh` still compares kite with PRST at production sizes.
+
+## 2026-12-30 16:07 UTC: kite-bench.sh taken off the 0.1.50 release too
+- Its section is out of the release notes, the file is deleted, and `SHA256SUMS` now lists only the three archives, which are unchanged. The `releases/latest/download/kite-bench.sh` address stopped working at once, not at the next release as the entry above says. 0.1.49 and earlier keep their copies.
