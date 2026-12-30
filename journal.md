@@ -3023,3 +3023,7 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 ## 2026-12-30 13:04 UTC: kite 0.1.50
 - One change since 0.1.49: the inverse transform reduces later (#18). Against the published 0.1.49 on an RTX 5070, a full release build does 2.6 to 2.9% more squarings a second at n = 1M and 1.93M, 1.2% more at 600k, and is level at 5.52M. A 4090 gains 2.1 to 3.0% with two primes and is about level with three.
 - Not run: Windows on a GPU, an older card such as a 2080 Ti.
+
+## 2026-12-30 15:27 UTC: kite-bench.sh removed (branch remove-kite-bench)
+- The benchmark script from October for volunteers' Macs compared kite with PRST 14.0 at n = 523K and 650K. Its results are in, it only ran on Macs, and those sizes are at or below the bottom of what primecrunch runs now.
+- Releases after 0.1.50 no longer carry it, so the `releases/latest/download/kite-bench.sh` address stops working with the next one. Copies in 0.1.50 and earlier stay. `tools/load-bench.sh` still compares kite with PRST at production sizes.

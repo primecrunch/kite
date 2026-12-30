@@ -157,7 +157,7 @@ Rerun 1 on the final build if the code changed after an earlier run.
 
 kite releases are a version-bump commit on `main` and a tag; the tag starts
 `.github/workflows/release-from-version-tag.yml`, which builds the macOS arm64, Linux CUDA and
-Windows CUDA packages side by side, then publishes them with `SHA256SUMS` and `kite-bench.sh`.
+Windows CUDA packages side by side, then publishes them with `SHA256SUMS`.
 
 ```sh
 # include/kite.h: #define KITE_VERSION "0.1.N"

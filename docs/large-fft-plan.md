@@ -72,8 +72,7 @@ runs with all cores busy at a production size. A one-core figure is recorded but
 - `tools/load-bench.sh --prst PATH`: runs the cases as one test, one per P-core and one per core
   for each engine. It reports ms per squaring, tests per hour and kite against PRST as a Markdown
   table. `--ladder` adds FFT 32K–128K for the step 1 cut-off, and `--verify` runs each case's full
-  test against its residue. Fold the large-n rows into `tools/kite-bench.sh` once the numbers settle.
-  Keep the current small-n rows for the speed history.
+  test against its residue.
 - Have `kite time` print the bytes each squaring streams (from the array sizes above), so the
   footprint shows next to every timing.
 - Add a row to the "kite vs PRST" table in docs/performance.md at n ≈ 3.3M on both machines. The current table

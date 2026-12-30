@@ -22,14 +22,9 @@ takes about n squarings, so tests an hour is about 3600 × rate / n.
 
 ## kite vs PRST (Apple Silicon)
 
-`tools/kite-bench.sh` runs both programs on the same Fermat and LLR tests, one test alone and
-then one per core, checks the residues and writes a Markdown report. Each release carries a
-copy that downloads kite and PRST 14.0 and checks their SHA-256s:
-
-```sh
-curl -fsSLO https://github.com/primecrunch/kite/releases/latest/download/kite-bench.sh
-sh kite-bench.sh
-```
+Both programs on the same Fermat and LLR tests, one test alone and then one per core, with the
+residues checked. Measured with `kite-bench.sh`, a script for volunteers that releases up to
+0.1.50 carried:
 
 | Machine | Test | 1 test: PRST / kite | All cores: PRST / kite | kite vs PRST |
 |---|---|---|---|---|
