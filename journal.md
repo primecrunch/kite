@@ -3019,3 +3019,7 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - Counting instructions in the compiled kernels, on a Mac in Docker, picked what to try without a GPU. It did not predict the carry: 19% fewer instructions there gained nothing with two primes.
 - Checks and figures: docs/results/lazy-inverse-2026-12-30.md.
 - Blog angle: two changes that each cut about 4% of a squaring's instructions. One is faster on both cards; the other wins on one and mostly loses on the other.
+
+## 2026-12-30 13:04 UTC: kite 0.1.50
+- One change since 0.1.49: the inverse transform reduces later (#18). Against the published 0.1.49 on an RTX 5070, a full release build does 2.6 to 2.9% more squarings a second at n = 1M and 1.93M, 1.2% more at 600k, and is level at 5.52M. A 4090 gains 2.1 to 3.0% with two primes and is about level with three.
+- Not run: Windows on a GPU, an older card such as a 2080 Ti.

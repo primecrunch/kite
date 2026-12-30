@@ -939,7 +939,7 @@ At n = 600k a 4090 or 5090 needs about 20 tests at once, and 0.1.47 lost most of
 
 ## 13. Fewer instructions in the inverse transform (2026-12-30)
 
-1. [x] **Lazy reduction in `tp_dit`** ([results](results/lazy-inverse-2026-12-30.md), branch `cuda-lazy-inverse`): with two primes +2.8
+1. [x] **Lazy reduction in `tp_dit`** (0.1.50, [results](results/lazy-inverse-2026-12-30.md), branch `cuda-lazy-inverse`): with two primes +2.8
    to 3.6% on the 5070 and +2.1 to 3.0% on a 4090, with several tests at once; with three primes about 1% or less.
    Known residues to n = 10M and `ctest -R cuda` pass on the 4090. **Needs:** Windows.
 2. [x] **8 digits a thread in `k_reduce3`.** Not adopted, patch kept with the results. +1.9 to 3.0% on the 5070 together with 1, but on a

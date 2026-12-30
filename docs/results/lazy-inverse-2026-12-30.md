@@ -26,6 +26,18 @@ Release toolchain, `-gpu-tests`, fresh caches, mirrored order, two runs each. Ch
 - The 4090's two-prime figures come from a build that also had the 8-digit carry below, which two primes do not use.
 - At 600k the 4090 picks three primes. Forced to two, its best is 2.5% lower than 0.1.49's, and 2 to 7% higher from 3 to 19 tests.
 
+### As a release build
+
+The whole release build (all seven GPU generations) against the published 0.1.49 on the 5070, kite choosing primes, launch graphs and
+tests at once. Squarings a second at the count it picks, mean of two runs:
+
+| n | primes | 0.1.49 | this branch | change |
+| --- | --- | --- | --- | --- |
+| 600,002 | 3 | 399,361 | 404,183 | +1.2% |
+| 1,000,011 | 2 | 187,002 | 192,433 | +2.9% |
+| 1,927,265 | 2 | 88,838 | 91,188 | +2.6% |
+| 5,520,152 | 3 | 32,197 | 32,257 | +0.2% |
+
 ## Dropped: 8 digits a thread in the three-prime carry
 
 `k_reduce3` with 128 threads of 8 digits a block, not 256 of 4 ([patch](lazy-inverse-2026-12-30/k_reduce3-8-digits.patch)), on top
