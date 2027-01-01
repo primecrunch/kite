@@ -3088,3 +3088,8 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - kite-prst's old rule for that step was to give up, so this number's proof could not have been built on those backends before.
 - Cost: the whole set takes about 50 CPU minutes, a tenth 1 to 4 minutes on a busy M4 Pro.
 - How often the proof fault has happened on primecrunch: no failed check on a proof kite made on a CPU, in about 167,000 passed (from a 1% sample since 16 November).
+
+## 2027-01-01 13:20 UTC: kite with gwnum against PRST on an i5-6500T
+- muntjac00 (4 cores, 2.5 GHz, from 2015), crunch stopped, the same method as on orca: 10.5% more tests an hour at n = 1.0M and 8.4% more at 1.8M, against 8.0% and 5.8% on orca. 32 tests, and every certificate agrees with PRST's and with orca's. Data: docs/results/gwnum-vs-prst-2027-01-01-i5-6500t.md.
+- Averaging both kite rounds gives 11.7% and 8.8%, but the first of each pair began with about a minute at 2.7 GHz and PRST's rounds did not. The figures above use the other round, all at 2.5 GHz. Logging the clock every 20 s is what showed it.
+- As on orca, the gain is in the main loop and is smaller at 1.8M. Why it is larger on this processor was not looked into.
