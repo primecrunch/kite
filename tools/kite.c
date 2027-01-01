@@ -35,6 +35,7 @@ static kite_backend parse_backend(const char *s) {
     if (!strcmp(s, "neon")) return KITE_BACKEND_NEON;
     if (!strcmp(s, "sme")) return KITE_BACKEND_SME;
     if (!strcmp(s, "cuda")) return KITE_BACKEND_CUDA;
+    if (!strcmp(s, "gwnum")) return KITE_BACKEND_GWNUM;
     return KITE_BACKEND_AUTO;
 }
 

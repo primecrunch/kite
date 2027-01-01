@@ -14,9 +14,16 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # NEON/SME kernels on Apple Silicon; elsewhere the portable C backends, plus CUDA when a CUDA
 # compiler is found (KITE_CUDA=OFF to skip it).
 if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
-  set(KITE_NEON ON)
+  if(CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
+    set(KITE_INTEL_ON_ARM ON)  # an Intel Mac build made on Apple Silicon, to run under Rosetta
+  else()
+    set(KITE_NEON ON)
+  endif()
 endif()
 option(KITE_CUDA "Build the CUDA backend if a CUDA compiler is available" ON)
+# x86-64: a folder with gwnum.h and the prebuilt libraries under linux64, mac64 or win64, as in PRST's
+# framework/gwnum. gwnum has its own licence: see THIRD-PARTY-NOTICES.md.
+set(KITE_GWNUM_DIR "" CACHE PATH "gwnum headers and libraries, for the gwnum backend (x86-64)")
 
 if(KITE_NEON)
   enable_language(ASM)
@@ -29,8 +36,10 @@ else()
   set(CMAKE_C_FLAGS_RELEASE "-O3")
 endif()
 
-find_path(GMP_INCLUDE gmp.h HINTS /opt/homebrew/opt/gmp/include)
-find_library(GMP_LIB gmp HINTS /opt/homebrew/opt/gmp/lib)
+if(NOT KITE_INTEL_ON_ARM)  # Homebrew's GMP there is the arm64 one
+  find_path(GMP_INCLUDE gmp.h HINTS /opt/homebrew/opt/gmp/include)
+  find_library(GMP_LIB gmp HINTS /opt/homebrew/opt/gmp/lib)
+endif()
 
 set(KITE_SOURCES
   src/ctx.c
@@ -72,6 +81,14 @@ if(KITE_CUDA AND NOT KITE_NEON)
   endif()
 endif()
 
+if(KITE_GWNUM_DIR)
+  if(KITE_NEON)
+    message(FATAL_ERROR "The gwnum backend is for x86-64 (on Apple Silicon: -DCMAKE_OSX_ARCHITECTURES=x86_64)")
+  endif()
+  list(APPEND KITE_SOURCES src/gwnum.c)
+  set(KITE_HAVE_GWNUM ON)
+endif()
+
 add_library(kitelib STATIC ${KITE_SOURCES})
 target_include_directories(kitelib PUBLIC include PRIVATE src)
 set_target_properties(kitelib PROPERTIES OUTPUT_NAME kite)
@@ -100,6 +117,23 @@ if(KITE_HAVE_CUDA)
   target_link_libraries(kitelib PUBLIC CUDA::cudart_static)
   message(STATUS "kite: CUDA backend enabled (architectures ${CMAKE_CUDA_ARCHITECTURES})")
 endif()
+if(KITE_HAVE_GWNUM)
+  target_compile_definitions(kitelib PUBLIC KITE_HAVE_GWNUM)
+  set_source_files_properties(src/gwnum.c PROPERTIES COMPILE_DEFINITIONS X86_64
+                              INCLUDE_DIRECTORIES ${KITE_GWNUM_DIR})
+  if(WIN32)
+    target_link_libraries(kitelib PUBLIC ${KITE_GWNUM_DIR}/win64/gwnum64.lib)
+  elseif(APPLE)
+    target_link_libraries(kitelib PUBLIC ${KITE_GWNUM_DIR}/mac64/gwnum.a c++)
+    target_link_options(kitelib PUBLIC -Wl,-no_pie)  # its assembly is not position independent
+  else()
+    # not position independent here either, and gwnum.ld aligns the assembly's data segment
+    target_link_libraries(kitelib PUBLIC ${KITE_GWNUM_DIR}/linux64/gwnum.a
+                                         ${KITE_GWNUM_DIR}/linux64/gwnum.ld stdc++)
+    target_link_options(kitelib PUBLIC -no-pie)
+  endif()
+  message(STATUS "kite: gwnum backend enabled (${KITE_GWNUM_DIR})")
+endif()
 
 enable_testing()
 # the GMP comparisons, where GMP is installed (the Windows build has none)
@@ -114,6 +148,10 @@ if(GMP_INCLUDE AND GMP_LIB)
 
   add_test(NAME gmp_ref_backend COMMAND test_gmp ref)
   add_test(NAME gmp_c2p_backend COMMAND test_gmp c2p)
+  if(KITE_HAVE_GWNUM)
+    add_test(NAME gmp_gwnum_backend COMMAND test_gmp gwnum)
+    add_test(NAME gmp_gwnum_threads COMMAND test_gmp gwnum 40 4)
+  endif()
 endif()
 if(KITE_NEON)
   add_test(NAME gmp_neon_backend COMMAND test_gmp neon)
@@ -142,6 +180,10 @@ if(KITE_NEON)
   add_test(NAME asm_stages COMMAND test_stages)
 endif()
 # only k*2^n-1: another form must be refused, not tested as if it ended in -1
+if(KITE_HAVE_GWNUM)  # Mersenne numbers are refused (gwnum's licence)
+  add_test(NAME gwnum_rejects_mersenne COMMAND $<TARGET_FILE:kite> prp 1 1279 --backend gwnum)
+  set_tests_properties(gwnum_rejects_mersenne PROPERTIES PASS_REGULAR_EXPRESSION "ERROR -1")
+endif()
 add_test(NAME kite_rejects_plus_one COMMAND $<TARGET_FILE:kite> prp "5*2^5000+1")
 set_tests_properties(kite_rejects_plus_one PROPERTIES PASS_REGULAR_EXPRESSION "is not of the form")
 add_test(NAME known_residues COMMAND ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 100000)
@@ -159,8 +201,10 @@ add_test(NAME prst_kill COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/
 # SIGTERM while compressing the proof: stops within a second, the rerun skips the test and
 # finishes the proof from the products written
 add_test(NAME prst_proof_stop COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/prst_proof_stop.py $<TARGET_FILE:kite-prst>)
-add_test(NAME edge_careful COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/edge_careful.py $<TARGET_FILE:kite>)
-add_test(NAME sum_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/sum_check.py $<TARGET_FILE:kite>)
+if(NOT KITE_HAVE_GWNUM)  # they test kite's own FFT lengths and the NEON sum check
+  add_test(NAME edge_careful COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/edge_careful.py $<TARGET_FILE:kite>)
+  add_test(NAME sum_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/sum_check.py $<TARGET_FILE:kite>)
+endif()
 # LLR (Morrison) results checked against PRST 14.0.1888: two primes, composites by RES64
 add_test(NAME llr_prime_3_26459 COMMAND $<TARGET_FILE:kite> llr 3 26459 --expect prime)
 add_test(NAME llr_prime_3_41628 COMMAND $<TARGET_FILE:kite> llr 3 41628 --expect prime)

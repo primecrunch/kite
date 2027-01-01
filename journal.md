@@ -3043,3 +3043,23 @@ the 5070's UUID ran; a made-up UUID reports no usable GPU.
 - One change since 0.1.50: a spoiled measurement of tests at once can be put right (entry above). No kernel or arithmetic changes, so speed at a given count is as in 0.1.50.
 - Checked on orca's 5070: `ctest -R cuda`, 26 and 22 whole tests at n = 600k through a host while it measured again, and the same picks as 0.1.50 on a quiet GPU at 600k, 1.93M and 5.5M.
 - Not run: Windows, any card but the 5070, a wait of a real hour (shortened with KITE_CUDA_RECHECK).
+
+## 2026-12-31 22:48 UTC: a gwnum backend for x86-64 (branch gwnum-backend)
+- Question: could kite run on x86-64 processors? Its NEON kernels don't carry over (AVX2 has 4 lanes and 16 registers, against 2 and 32), and own AVX kernels would have to match gwnum's native AVX2 and AVX-512 assembly, where on Apple Silicon kite is about level with gwnum's SSE2 code under Rosetta. So gwnum does the squarings and kite the test, checks and proof (`src/gwnum.c`).
+- Why it could still gain: on 1147·2^1837417−1 saving and combining the proof cost PRST about 13.5% (orca, 24 threads) and kite about 3.5% (eagle). One test, two machines, so to be measured (next entry).
+- Licence: gwnum's readme allows use and redistribution, source or binary. Conditions: source keeps the notice, and any Mersenne prime found with it counts as found by GIMPS. The backend refuses k = 1. Its QD part needs its Berkeley notice sent with binaries: `THIRD-PARTY-NOTICES.md`. PRST's repository has no licence file, so none of its code is used.
+- gwnum stores x itself, not x/k, and picks its own FFT length, so a backend can now be `plain`: it skips kite's digit layout. A requested length is a minimum.
+- First version left every squaring with the next FFT started. The LLR test subtracts 2 after each squaring, so it had to undo that every time, about twice the work. Now a product after a sum is left plain.
+- `test_gmp` said "PASSED: 0 failures" with every trial skipped, because the gwnum header (31.4) and library (31.3) differed and no context could be made. It now fails if no trial ran, and the backend names the mismatch.
+- The injected fault put the same error in two LLR runs at different FFT lengths, so they agreed on a wrong residue. Its place now depends on the length, as on the other backends.
+- Checked against gwnum 31.6 in Docker on an M4 Pro (x86-64 emulated, FMA3 code): GMP comparison at 1 and 4 threads, known residues, LLR, injected faults, PRST file compatibility, damaged proofs, stop, kill and resume.
+- Also as an Intel Mac build under Rosetta (gwnum's SSE2 code): all 17 tests `ctest -LE long` runs there.
+- Not done: AVX-512 code, a Windows build, an actual Intel Mac.
+- Intel Macs: the link first failed on "illegal text-relocations". PRST's workflow gets round it with Xcode 16, an old deployment target and `-ld_classic`; Xcode 27 ignores `-ld_classic`. `-no_pie` is what works there, as on Linux: gwnum's assembly is not position independent.
+- Blog angle: the fastest squaring is not the whole test. What surrounds it can cost 10%.
+
+## 2026-12-31 23:53 UTC: kite with gwnum against PRST on orca
+- 24 whole tests with proofs at once, one per core, same candidates, same gwnum 31.6 and the same FFTs. kite does 8.0% more tests an hour at n = 1.0M (two rounds each) and 5.8% more at 1.8M (one each). Every residue agrees. Data: docs/results/gwnum-vs-prst-2026-12-31.md.
+- The gain is all in the main loop. Combining the points takes the same time in both, so the 10 points expected from November's figures (one test on 24 threads, two machines) did not carry over.
+- It shrinks as n grows. If it goes on falling at the same rate it would be about 5% at 2.4M and 3 to 4% at 5.5M: an extrapolation from two sizes, not measured.
+- Blog angle: same FFT library, same candidates, and 6 to 8% between two programs from the bookkeeping around the squarings.

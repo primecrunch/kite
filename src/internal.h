@@ -38,6 +38,7 @@ struct kite_ctx {
     uint32_t plan_order;  // bit 0: column radices ascending, bit 1: row radices ascending
     uint32_t rows;        // NEON matrix rows R (H = R x C); 0 = choose_shape's balance
     uint32_t variant;     // kite_opts.variant
+    uint32_t edge;        // kite_opts.edge
     uint8_t *bits;        // bits[j] = s_{j+1} - s_j
     uint64_t lam;         // log2(k) as a 64-bit binary fraction (T' = n + lam/2^64)
     uint64_t sL;          // s_L
@@ -95,6 +96,10 @@ struct kite_backend_ops {
     // Optional: kite_pow, for a backend that does a whole power faster than its operations one at
     // a time. 0 if done; -1, with x untouched, to have kite_pow do it from squarings and products.
     int (*pow)(kite_ctx *ctx, kite_num *x, const kite_num *y, uint64_t hi, uint64_t lo);
+    // 1 for a backend that stores x itself, not V = x/k, in digits of its own (gwnum): get_value and
+    // set_value then carry x, to_digits and from_digits are not set, ctx's layout arrays are not
+    // built, and init sets ctx->L (on entry the length asked for, or 0).
+    int plain;
 };
 
 extern const kite_backend_ops kite_ref_ops;
@@ -103,6 +108,9 @@ extern const kite_backend_ops kite_neon_ops;
 extern const kite_backend_ops kite_sme_ops;
 #ifdef KITE_HAVE_CUDA
 extern const kite_backend_ops kite_cuda_ops;
+#endif
+#ifdef KITE_HAVE_GWNUM
+extern const kite_backend_ops kite_gwnum_ops;
 #endif
 
 // Carry-propagate integer digits (any magnitude < 2^62) into balanced form,

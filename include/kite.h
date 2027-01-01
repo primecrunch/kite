@@ -24,6 +24,8 @@ typedef enum {
     KITE_BACKEND_SME = 3,   // M4+ SME/SME2 assembly
     KITE_BACKEND_C2P = 4,   // two-pass layout in portable C (structure reference)
     KITE_BACKEND_CUDA = 5,  // NVIDIA GPU, integer NTT (builds with CUDA only)
+    KITE_BACKEND_GWNUM = 6, // x86-64: the gwnum library's FFTs (builds with KITE_GWNUM_DIR only);
+                            // k = 1 is refused, and fft_len is a minimum
 } kite_backend;
 
 typedef struct {
@@ -60,6 +62,8 @@ uint32_t kite_transform_len(const kite_ctx *ctx);
 // points; 0 on the CPU backends.
 uint32_t kite_transform_primes(const kite_ctx *ctx);
 const char *kite_backend_name(const kite_ctx *ctx);
+// The transform ctx uses, as PRST words it, e.g. "NEON FFT length 400K".
+void kite_fft_description(const kite_ctx *ctx, char *buf, size_t len);
 // 1 if the backend's arithmetic reports no round-off (CUDA): an error in it is not seen as a high
 // round-off, so a result outside a Gerbicz check needs a second run at another variant.
 int kite_exact(const kite_ctx *ctx);

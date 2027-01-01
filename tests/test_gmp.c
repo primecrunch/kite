@@ -59,10 +59,11 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "neon")) o.backend = KITE_BACKEND_NEON;
     if (argc > 1 && !strcmp(argv[1], "sme")) o.backend = KITE_BACKEND_SME;
     if (argc > 1 && !strcmp(argv[1], "cuda")) o.backend = KITE_BACKEND_CUDA;
+    if (argc > 1 && !strcmp(argv[1], "gwnum")) o.backend = KITE_BACKEND_GWNUM;
     if (argc > 1 && !strcmp(argv[1], "c2p")) o.backend = KITE_BACKEND_C2P;
     int trials = argc > 2 ? atoi(argv[2]) : 40;
     if (argc > 3) o.threads = (uint32_t)atoi(argv[3]);
-    int fails = 0;
+    int fails = 0, ran = 0;
     mpz_t N, a, b, t;
     mpz_inits(N, a, b, t, NULL);
     for (int tr = 0; tr < trials; tr++) {
@@ -84,6 +85,7 @@ int main(int argc, char **argv) {
             printf("skip k=%" PRIu64 " n=%" PRIu64 " (no ctx)\n", k, n);
             continue;
         }
+        ran++;
         mpz_set_ui(N, k);
         mpz_mul_2exp(N, N, n);
         mpz_sub_ui(N, N, 1);
@@ -189,6 +191,7 @@ int main(int argc, char **argv) {
         kite_ctx_free(ctx);
     }
     mpz_clears(N, a, b, t, NULL);
-    printf("%s: %d failures\n", fails ? "FAILED" : "PASSED", fails);
+    if (!ran) fails++;  // every trial skipped is no pass
+    printf("%s: %d failures in %d trials run\n", fails ? "FAILED" : "PASSED", fails, ran);
     return fails != 0;
 }

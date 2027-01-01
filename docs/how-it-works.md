@@ -4,6 +4,11 @@ This describes the Apple Silicon (NEON) backend and the test driver every backen
 backend (`src/cuda.cu`, `src/cuda_tp.cuh`) uses exact integer transforms (NTTs) in place of the
 floating-point FFT, so it has no round-off; its design notes are in [cuda-todo.md](cuda-todo.md).
 
+On x86-64, a build with `KITE_GWNUM_DIR` set uses the gwnum library for the squarings
+(`src/gwnum.c`). gwnum chooses the FFT length and stores the value itself, not x/k as below; the test,
+its Gerbicz checks, checkpoints and proofs are the same driver as for the other backends. k = 1 is
+refused: gwnum's licence makes GIMPS the discoverer of any Mersenne prime found with it.
+
 **Arithmetic.** A weighted FFT (generalised IBDWT, Percival 2003). k is folded into the
 irrational base: with T = n + log2 k, word j starts at bit s_j = ⌈jT/L⌉ and has weight
 2^(s_j − jT/L) ∈ [1, 2). The weighted cyclic convolution then yields integers plus wrapped parts
@@ -74,6 +79,7 @@ src/neon.c            NEON backend (two-pass, threads); `sme` variant of it
 src/prp.c             Fermat PRP driver: Gerbicz, round-off fallback, checkpoints
 src/threads.c         fork-join pool
 src/fast2p.c          same algorithm in portable C (independent cross-check)
+src/gwnum.c           gwnum backend for x86-64 (builds with KITE_GWNUM_DIR only)
 src/ref_fft.c         scalar reference backend (oracle, tiny sizes)
 gen/gen_kernels.py    assembly generator
 tools/                kite, kite_prst, gmp_ref, xcheck, kbench, sweep_err, fit_bpw.py, sme_probe

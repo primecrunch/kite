@@ -221,7 +221,11 @@ cmake -S . -B build && cmake --build build -j
 
 On Linux the same `cmake` commands include GPU support if the CUDA toolkit is installed. The release
 binaries are made by `tools/build-linux-cuda.sh` (needs Docker) and `tools/build-windows-cuda.ps1`.
-Without CUDA, a Linux or Windows build has only slow, portable code meant for checking results.
+Without CUDA or gwnum, a Linux or Windows build has only slow, portable code meant for checking
+results. `-DKITE_GWNUM_DIR=<folder>` adds the gwnum backend for x86-64 processors: the folder holds
+`gwnum.h` and the prebuilt libraries under `linux64`, `mac64` or `win64`, laid out as in the `gwnum` folder of
+[PRST's framework](https://github.com/patnashev/arithmetic). gwnum has its own licence, so send
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) with any such build.
 
 ### The `kite` tool
 
@@ -236,7 +240,7 @@ build/kite throughput 9357 369717 --configs 10x1,5x2,2x5     # tests x threads
 build/kite tune 8192 196608 --out ~/.kite/fft_times.txt      # measure FFT lengths on this machine
 ```
 
-Options: `--threads T`, `--backend neon|cuda|c2p|ref`, `--fft L` (force a length), `--order 0..3`
+Options: `--threads T`, `--backend neon|cuda|gwnum|c2p|ref`, `--fft L` (force a length), `--order 0..3`
 (FFT stage order), `--base B`, `--ckpt FILE`, `--ckpt-secs S`, `--block B` (Gerbicz block) and
 `--fault ITER` (inject an error to exercise the Gerbicz check). With `--expect`, the exit status says
 whether the residue matched.

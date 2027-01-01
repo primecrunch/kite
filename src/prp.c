@@ -28,6 +28,14 @@ static double now(void) {
 // Add 1 to one digit: a valid representation of a wrong value, which only
 // the Gerbicz check can catch.
 void kite_debug_corrupt(kite_ctx *ctx, kite_num *x) {
+    if (ctx->ops->plain) {  // no digits in ctx's layout: add a power of two, one that depends on L
+        uint64_t *l = calloc(ctx->nlimbs, sizeof(uint64_t));
+        kite_get_limbs(ctx, x, l);
+        kite_limbs_add_bits(l, ctx->nlimbs, ctx->L % ctx->n, 1);
+        kite_set_limbs(ctx, x, l);
+        free(l);
+        return;
+    }
     int64_t *dig = malloc(ctx->L * sizeof(int64_t));
     ctx->ops->to_digits(ctx, x, dig);
     dig[ctx->L / 3] += 1;

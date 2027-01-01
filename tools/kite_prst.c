@@ -320,19 +320,14 @@ static int parse(args *A, int argc, char **argv) {
     return 0;
 }
 
-static void fft_label(uint32_t L, char *buf, size_t len) {
-    if (L % (1u << 20) == 0) snprintf(buf, len, "%uM", L >> 20);
-    else if (L % 1024 == 0) snprintf(buf, len, "%uK", L >> 10);
-    else snprintf(buf, len, "%u", L);
-}
-
 // edge: the FFT length kite_prp chooses (at the round-off limit, with careful redos)
-// KITE_BACKEND=cuda (or ref, c2p, neon, sme) picks the arithmetic; the default is the
+// KITE_BACKEND=cuda (or gwnum, ref, c2p, neon, sme) picks the arithmetic; the default is the
 // platform's fastest CPU backend.
 static kite_backend env_backend(void) {
     const char *s = getenv("KITE_BACKEND");
     if (!s || !*s) return KITE_BACKEND_AUTO;
     if (!strcmp(s, "cuda")) return KITE_BACKEND_CUDA;
+    if (!strcmp(s, "gwnum")) return KITE_BACKEND_GWNUM;
     if (!strcmp(s, "ref")) return KITE_BACKEND_REF;
     if (!strcmp(s, "c2p")) return KITE_BACKEND_C2P;
     if (!strcmp(s, "neon")) return KITE_BACKEND_NEON;
@@ -407,13 +402,11 @@ static void remove_points(const char *prefix, int count) {
 }
 
 static void announce_fft(const args *A, kite_ctx *ctx) {
-    char lab[32];
-    fft_label(kite_transform_len(ctx), lab, sizeof lab);
+    char d[256];
     (void)A;
-    uint32_t primes = kite_transform_primes(ctx);  // 0 on a CPU
+    kite_fft_description(ctx, d, sizeof d);
     // The primecrunch client recognises the line by "Using ... FFT length", so an NTT is called one too
-    if (primes) out("Using CUDA FFT length %s, %u prime%s.\n", lab, primes, primes == 1 ? "" : "s");
-    else out("Using NEON FFT length %s.\n", lab);
+    out("Using %s.\n", d);
 }
 
 // ---- Fermat test with optional proof points -------------------------------------------

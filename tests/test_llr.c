@@ -125,6 +125,7 @@ int main(void) {
     expect_composite(&r, rc);
     EXPECT(r.roundoff_retries == 1, "retries %u\n", r.roundoff_retries);
 
+#ifndef KITE_HAVE_GWNUM  // gwnum takes a length as a minimum, and its round-off reaches exactly 0
     // A genuinely too-short FFT: real round-off failures, then the right answer.
     o = (kite_llr_opts){0};
     o.fft.fft_len = kite_next_fft_len(L0 / 2);
@@ -137,6 +138,7 @@ int main(void) {
     o.max_roundoff = 1e-9;
     rc = run("round-off limit 1e-9", PK, PN, &o, &r);
     EXPECT(rc == -2, "rc %d, expected -2\n", rc);
+#endif
 
     // Stopped in run 0, resumed; then stopped inside the confirmation run (forced by a fault
     // in run 0) and resumed. Each resume must finish with the right answer.
