@@ -31,6 +31,7 @@
 #include <mach-o/dyld.h>
 #endif
 
+#include "internal.h"
 #include "kite.h"
 #include "plat.h"
 #include "prstproof.h"
@@ -354,6 +355,14 @@ static kite_ctx *open_ctx_variant(const args *A, kite_opts *o, uint32_t variant)
     o->threads = A->threads > 1 ? (uint32_t)A->threads : 1;
     o->variant = variant;
     return kite_ctx_new(A->k, A->n, -1, o);
+}
+
+// For a proof step that returned PP_ROUNDOFF: frees ctx and opens the next FFT length. NULL if there
+// is none.
+static kite_ctx *longer_ctx(const args *A, kite_opts *o, kite_ctx *ctx) {
+    o->fft_len = kite_next_fft_len(kite_fft_len(ctx) + 1);
+    kite_ctx_free(ctx);
+    return o->fft_len ? kite_ctx_new(A->k, A->n, -1, o) : NULL;
 }
 
 // Checks the products just saved under prefix, as the server's check will: build the certificate
@@ -727,6 +736,9 @@ static int run_fermat(const args *A) {
         int prc = c2 ? pp_save_products(c2, A->k, A->n, A->a, A->proof_count, R.prefix,
                                         check || A->proof_keep, &S->abort_flag, &raw)
                      : -1;
+        if (prc == PP_ROUNDOFF && (c2 = longer_ctx(A, &o, c2)))  // carries on from the products written
+            prc = pp_save_products(c2, A->k, A->n, A->a, A->proof_count, R.prefix, check || A->proof_keep,
+                                   &S->abort_flag, &raw);
         if (c2) kite_ctx_free(c2);
         if (!prc && check) {
             int bad = check_products(A, R.prefix, 1);
@@ -866,7 +878,9 @@ static int run_build(const args *A) {
     out("%s Building certificate from %d products.\n", A->expr, depth);
     uint64_t res = 0;
     int rc = pp_build_cert(ctx, A->k, A->n, A->a, A->proof_count, prefix, A->proof_keep, &res);
-    kite_ctx_free(ctx);
+    if (rc == PP_ROUNDOFF && (ctx = longer_ctx(A, &o, ctx)))
+        rc = pp_build_cert(ctx, A->k, A->n, A->a, A->proof_count, prefix, A->proof_keep, &res);
+    if (ctx) kite_ctx_free(ctx);
     if (rc) return 1;
     out("%s certificate RES64: %016" PRIX64 ", time: %.1f s.\n", A->expr, res, now() - t);
     result_save("%s certificate RES64: %016" PRIX64 ", time: %d s.\n", A->expr, res,
@@ -888,7 +902,9 @@ static int run_cert(const args *A) {
     uint64_t res = 0;
     uint32_t M = 0;
     int rc = pp_verify_cert(ctx, A->k, A->n, path, &res, &M);
-    kite_ctx_free(ctx);
+    if (rc == PP_ROUNDOFF && (ctx = longer_ctx(A, &o, ctx)))
+        rc = pp_verify_cert(ctx, A->k, A->n, path, &res, &M);
+    if (ctx) kite_ctx_free(ctx);
     if (rc) return 1;
     out("Verifying certificate of %s, complexity = %u.\n", A->expr, M);
     out("%s certificate RES64: %016" PRIX64 ", time: %.1f s.\n", A->expr, res, now() - t);

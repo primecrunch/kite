@@ -48,7 +48,9 @@ uint64_t pp_res64(const pp_giant *g);
 // certificate RES64. Deletes points 1..count-1 unless keep. Products already on disk from an
 // interrupted run are used, not recomputed. When *abort_flag becomes non-zero it stops between
 // points and returns PP_ABORTED, leaving the points and the products finished so far.
-enum { PP_ABORTED = -2 };
+// PP_ROUNDOFF, from this step or the two below: the round-off went over the limit, so call again with
+// a context of a longer FFT length. Here the products on disk are good, and it carries on from them.
+enum { PP_ABORTED = -2, PP_ROUNDOFF = -3 };
 int pp_save_products(kite_ctx *ctx, uint64_t k, uint64_t n, uint32_t a, int count,
                      const char *prefix, int keep, volatile int *abort_flag, uint64_t *raw_res64);
 // Build step: checks point 0 = a^k, writes prefix.cert, returns the certificate RES64.
