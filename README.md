@@ -245,6 +245,17 @@ Options: `--threads T`, `--backend neon|cuda|gwnum|c2p|ref`, `--fft L` (force a 
 `--fault ITER` (inject an error to exercise the Gerbicz check). With `--expect`, the exit status says
 whether the residue matched.
 
+`tests/reference.csv` has 2,348 numbers, 402 of them prime, with their Fermat and LLR residues and the
+certificates of their proofs with 16 and 512 points, computed by GMP alone (`tools/make_reference.sh`).
+The tests above run every tenth number, and `ctest -R reference_all` the whole set, about 50 CPU
+minutes. `test_reference` runs them all, or a part, on any backend:
+
+```sh
+build/test_reference tests/reference.csv                 # every number, 4 at a time
+build/test_reference tests/reference.csv neon 8 20000    # NEON, 8 at a time, n up to 20,000
+build/test_reference tests/reference.csv auto 4 99999 1/8   # the first of 8 parts
+```
+
 `tools/primecrunch_fetch.py 9357:369717` fetches known residues from primecrunch's public API to
 test against, and `tests/run_known.sh` runs a file of them:
 

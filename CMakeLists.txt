@@ -215,6 +215,21 @@ add_executable(test_llr tests/test_llr.c)
 target_include_directories(test_llr PRIVATE src)
 target_link_libraries(test_llr kitelib)
 add_test(NAME llr_faults COMMAND test_llr)
+# answers computed with GMP alone (tools/make_reference.sh): Fermat and LLR residues, proofs and
+# their certificates at two FFT lengths, injected errors, and stopping and resuming
+add_executable(test_reference tests/test_reference.c)
+target_include_directories(test_reference PRIVATE src)
+target_link_libraries(test_reference kitelib)
+set(REFERENCE_BACKEND auto)
+if(KITE_HAVE_GWNUM)
+  set(REFERENCE_BACKEND gwnum)  # by name, as it refuses a few of the smallest
+endif()
+# every tenth number, and all of them (about 50 CPU minutes)
+add_test(NAME reference COMMAND test_reference ${CMAKE_SOURCE_DIR}/tests/reference.csv
+         ${REFERENCE_BACKEND} 4 200000 1/10)
+add_test(NAME reference_all COMMAND test_reference ${CMAKE_SOURCE_DIR}/tests/reference.csv
+         ${REFERENCE_BACKEND})
+set_tests_properties(reference_all PROPERTIES LABELS long)
 add_test(NAME gerbicz_fault COMMAND $<TARGET_FILE:kite> prp 1203 90001 --fault 50000 --expect 4BE9F1953E350085)
 # a fault in the tail, after the last Gerbicz block: the run at the second FFT length disagrees
 add_test(NAME tail_fault COMMAND $<TARGET_FILE:kite> prp 1203 90001 --fault 90001 --expect 4BE9F1953E350085)
