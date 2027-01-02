@@ -85,15 +85,19 @@ void kite_md5_final(kite_md5 *m, uint8_t out[16]) {
     for (int i = 0; i < 16; i++) out[i] = (uint8_t)(r[i / 4] >> (8 * (i % 4)));
 }
 
-void kite_md5_hex(const void *data, size_t len, char out[33]) {
-    kite_md5 m;
+void kite_md5_final_hex(kite_md5 *m, char out[33]) {
     uint8_t d[16];
-    kite_md5_init(&m);
-    kite_md5_update(&m, data, len);
-    kite_md5_final(&m, d);
+    kite_md5_final(m, d);
     for (int i = 0; i < 16; i++) {
         out[2 * i] = "0123456789abcdef"[d[i] >> 4];
         out[2 * i + 1] = "0123456789abcdef"[d[i] & 15];
     }
     out[32] = 0;
+}
+
+void kite_md5_hex(const void *data, size_t len, char out[33]) {
+    kite_md5 m;
+    kite_md5_init(&m);
+    kite_md5_update(&m, data, len);
+    kite_md5_final_hex(&m, out);
 }

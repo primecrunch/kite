@@ -136,28 +136,13 @@ if(KITE_HAVE_GWNUM)
 endif()
 
 enable_testing()
-# the GMP comparisons, where GMP is installed (the Windows build has none)
+# The programs that work out the tests' answers, where GMP is installed. The tests do not need it.
 if(GMP_INCLUDE AND GMP_LIB)
-  add_executable(gmp_ref tools/gmp_ref.c)
-  target_include_directories(gmp_ref PRIVATE ${GMP_INCLUDE})
-  target_link_libraries(gmp_ref ${GMP_LIB})
-
-  add_executable(test_gmp tests/test_gmp.c)
-  target_include_directories(test_gmp PRIVATE ${GMP_INCLUDE} src)
-  target_link_libraries(test_gmp kitelib ${GMP_LIB})
-
-  add_test(NAME gmp_ref_backend COMMAND test_gmp ref)
-  add_test(NAME gmp_c2p_backend COMMAND test_gmp c2p)
-  if(KITE_HAVE_GWNUM)
-    add_test(NAME gmp_gwnum_backend COMMAND test_gmp gwnum)
-    add_test(NAME gmp_gwnum_threads COMMAND test_gmp gwnum 40 4)
-  endif()
-endif()
-if(KITE_NEON)
-  add_test(NAME gmp_neon_backend COMMAND test_gmp neon)
-  add_test(NAME gmp_neon_threads COMMAND test_gmp neon 40 4)
-  add_test(NAME gmp_sme_backend COMMAND test_gmp sme 40)
-  add_test(NAME gmp_sme_threads COMMAND test_gmp sme 30 3)
+  foreach(tool gmp_ref make_reference make_arithmetic)
+    add_executable(${tool} tools/${tool}.c src/md5.c)
+    target_include_directories(${tool} PRIVATE ${GMP_INCLUDE} src)
+    target_link_libraries(${tool} ${GMP_LIB})
+  endforeach()
 endif()
 
 add_executable(sweep_err tools/sweep_err.c)
@@ -201,6 +186,8 @@ add_test(NAME prst_kill COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/
 # SIGTERM while compressing the proof: stops within a second, the rerun skips the test and
 # finishes the proof from the products written
 add_test(NAME prst_proof_stop COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/prst_proof_stop.py $<TARGET_FILE:kite-prst>)
+# these three go by the clock, so each run stops somewhere else. test_stop.c stops at set iterations
+set_tests_properties(prst_resume prst_kill prst_proof_stop PROPERTIES LABELS timed RUN_SERIAL ON)
 if(NOT KITE_HAVE_GWNUM)  # they test kite's own FFT lengths and the NEON sum check
   add_test(NAME edge_careful COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/edge_careful.py $<TARGET_FILE:kite>)
   add_test(NAME sum_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/sum_check.py $<TARGET_FILE:kite>)
@@ -215,21 +202,69 @@ add_executable(test_llr tests/test_llr.c)
 target_include_directories(test_llr PRIVATE src)
 target_link_libraries(test_llr kitelib)
 add_test(NAME llr_faults COMMAND test_llr)
-# answers computed with GMP alone (tools/make_reference.sh): Fermat and LLR residues, proofs and
-# their certificates at two FFT lengths, injected errors, and stopping and resuming
-add_executable(test_reference tests/test_reference.c)
-target_include_directories(test_reference PRIVATE src)
-target_link_libraries(test_reference kitelib)
-set(REFERENCE_BACKEND auto)
-if(KITE_HAVE_GWNUM)
-  set(REFERENCE_BACKEND gwnum)  # by name, as it refuses a few of the smallest
+# ---- each engine against answers GMP gave ----
+set(TEST_DATA ${CMAKE_SOURCE_DIR}/tests)
+foreach(test arithmetic fft_lengths reference stop repeat)
+  add_executable(test_${test} tests/test_${test}.c)
+  target_include_directories(test_${test} PRIVATE src)
+  target_link_libraries(test_${test} kitelib)
+endforeach()
+
+# add_test in a folder of its own, as the tests write files, with the engine as a label. Exit status 77 is
+# a machine without the engine: an M1 has no SME, and a CUDA build can be on a machine with no GPU.
+function(engine_test engine name)
+  set(dir ${CMAKE_BINARY_DIR}/tests/${name}_${engine})
+  file(MAKE_DIRECTORY ${dir})
+  add_test(NAME ${name}_${engine} COMMAND ${ARGN} WORKING_DIRECTORY ${dir})
+  set_tests_properties(${name}_${engine} PROPERTIES LABELS ${engine} SKIP_RETURN_CODE 77)
+  if(name MATCHES "fft_lengths|reference|repeat|threads|full_size")
+    set_tests_properties(${name}_${engine} PROPERTIES PROCESSORS 4)  # the threads it runs
+  endif()
+  if(name MATCHES "_all$|^full_size")
+    set_tests_properties(${name}_${engine} PROPERTIES LABELS "${engine};long")
+  endif()
+endfunction()
+
+# The tests of one engine: every operation, every FFT length up to LMAX, every tenth number of
+# reference.csv with n up to NMAX, tests stopped and killed, and tests run twice. With the label "long",
+# all of reference.csv and, with FULL_THREADS, the numbers of the size primecrunch tests.
+function(engine_tests engine backend nmax lmax full_threads)
+  engine_test(${engine} arithmetic test_arithmetic ${TEST_DATA}/arithmetic.csv ${backend})
+  engine_test(${engine} fft_lengths test_fft_lengths ${TEST_DATA}/fft_lengths.csv ${backend} 4 ${lmax})
+  engine_test(${engine} reference test_reference ${TEST_DATA}/reference.csv ${backend} 4 ${nmax} 1/10)
+  engine_test(${engine} stop test_stop ${TEST_DATA}/reference.csv ${backend} 1 ${nmax})
+  engine_test(${engine} repeat test_repeat ${TEST_DATA}/reference.csv ${backend} ${nmax})
+  if(full_threads)
+    engine_test(${engine} reference_all test_reference ${TEST_DATA}/reference.csv ${backend})
+    engine_test(${engine} full_size test_reference ${TEST_DATA}/full_size.csv ${backend} 1 100000000 1/1 ${full_threads})
+  endif()
+endfunction()
+
+if(KITE_NEON)
+  engine_tests(neon neon 200000 2000000 4)
+  engine_tests(sme sme 200000 2000000 4)
+  engine_test(neon arithmetic_threads test_arithmetic ${TEST_DATA}/arithmetic.csv neon 4)
+  engine_test(sme arithmetic_threads test_arithmetic ${TEST_DATA}/arithmetic.csv sme 3)
 endif()
-# every tenth number, and all of them (about 50 CPU minutes)
-add_test(NAME reference COMMAND test_reference ${CMAKE_SOURCE_DIR}/tests/reference.csv
-         ${REFERENCE_BACKEND} 4 200000 1/10)
-add_test(NAME reference_all COMMAND test_reference ${CMAKE_SOURCE_DIR}/tests/reference.csv
-         ${REFERENCE_BACKEND})
-set_tests_properties(reference_all PROPERTIES LABELS long)
+if(KITE_HAVE_GWNUM)
+  engine_tests(gwnum gwnum 200000 2000000 4)
+  engine_test(gwnum arithmetic_threads test_arithmetic ${TEST_DATA}/arithmetic.csv gwnum 4)
+endif()
+if(KITE_HAVE_CUDA)
+  foreach(field tp tp3 gold)  # kite times them to choose one: here each has its turn
+    engine_tests(cuda_${field} cuda 200000 2000000 1)
+    # the arithmetic a run checking another uses (kite_opts.variant)
+    engine_test(cuda_${field} fft_lengths_variant test_fft_lengths ${TEST_DATA}/fft_lengths.csv cuda 4 2000000 1 1)
+  endforeach()
+  engine_test(cuda_tp arithmetic_graphs test_arithmetic ${TEST_DATA}/arithmetic.csv cuda)
+endif()
+# Portable C, which is 20 to 50 times slower, so smaller numbers. "auto" is kite's own choice, which is
+# ref where the machine's engine has no FFT short enough.
+engine_tests(c2p c2p 10000 20000 0)
+engine_test(ref arithmetic test_arithmetic ${TEST_DATA}/arithmetic.csv ref)
+engine_test(auto reference test_reference ${TEST_DATA}/reference.csv auto 4 5000 1/10)
+add_test(NAME fft_choices COMMAND test_fft_lengths choices ${TEST_DATA}/fft_lengths.csv)
+
 add_test(NAME gerbicz_fault COMMAND $<TARGET_FILE:kite> prp 1203 90001 --fault 50000 --expect 4BE9F1953E350085)
 # a fault in the tail, after the last Gerbicz block: the run at the second FFT length disagrees
 add_test(NAME tail_fault COMMAND $<TARGET_FILE:kite> prp 1203 90001 --fault 90001 --expect 4BE9F1953E350085)
@@ -253,13 +288,8 @@ if(KITE_NEON)
   target_link_libraries(kloop kitelib)
 endif()
 
-# CUDA backend: GMP comparison, known residues, and the Gerbicz recovery path
+# CUDA backend: known residues, and the Gerbicz recovery path
 if(KITE_HAVE_CUDA)
-  if(TARGET test_gmp)
-    add_test(NAME gmp_cuda_backend COMMAND test_gmp cuda)
-    add_test(NAME gmp_cuda_graphs COMMAND test_gmp cuda)
-    set_tests_properties(gmp_cuda_graphs PROPERTIES ENVIRONMENT "KITE_CUDA_GRAPH=1")
-  endif()
   add_test(NAME known_residues_cuda COMMAND ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 1000000 --backend cuda)
   add_test(NAME gerbicz_fault_cuda COMMAND $<TARGET_FILE:kite> prp 1203 90001 --backend cuda --fault 50000 --expect 4BE9F1953E350085)
   add_test(NAME tail_fault_cuda COMMAND $<TARGET_FILE:kite> prp 1203 90001 --backend cuda --fault 90001 --expect 4BE9F1953E350085)
@@ -271,3 +301,44 @@ if(KITE_HAVE_CUDA)
                        FAIL_REGULAR_EXPRESSION "gerbicz_errors [1-9]|fft_retries [1-9]")
   add_test(NAME llr_composite_9357_20000_cuda COMMAND $<TARGET_FILE:kite> llr 9357 20000 --backend cuda --expect DC52061161A0DE1C)
 endif()
+
+# ---- the same settings for every test ----
+# kite's built-in FFT times, not this machine's tuning file: there is no file of the name given here.
+# No GPU arithmetic chosen by timing. Any other KITE_ variable someone has set is taken out.
+file(GLOB sources src/*.c src/*.h src/*.cu src/*.cuh tools/kite_prst.c)
+foreach(source ${sources})
+  file(STRINGS ${source} lines REGEX "(getenv|env_u32)\\(\"KITE_")
+  string(REGEX MATCHALL "\"KITE_[A-Z0-9_]+" names "${lines}")
+  list(APPEND KITE_VARIABLES ${names})
+endforeach()
+string(REPLACE "\"" "" KITE_VARIABLES "${KITE_VARIABLES}")
+list(REMOVE_DUPLICATES KITE_VARIABLES)
+get_property(tests DIRECTORY PROPERTY TESTS)
+foreach(test ${tests})
+  if(test MATCHES "cuda")
+    set_tests_properties(${test} PROPERTIES RESOURCE_LOCK gpu)  # one at a time
+  endif()
+  get_test_property(${test} ENVIRONMENT env)
+  if(NOT env)
+    set(env "")
+  endif()
+  list(APPEND env KITE_FFT_TIMES=built-in)
+  if(NOT env MATCHES "KITE_CUDA_FIELD=")
+    string(REGEX MATCH "cuda_(tp3|tp|gold)$" field ${test})
+    string(REPLACE "cuda_" "" field "${field}")
+    if(NOT field)
+      set(field tp)
+    endif()
+    list(APPEND env KITE_CUDA_FIELD=${field})
+  endif()
+  if(test STREQUAL "arithmetic_graphs_cuda_tp")
+    list(APPEND env KITE_CUDA_GRAPH=1)
+  endif()
+  set(unset "")
+  foreach(name ${KITE_VARIABLES})
+    if(NOT env MATCHES "${name}=")
+      list(APPEND unset ${name}=unset:)
+    endif()
+  endforeach()
+  set_tests_properties(${test} PROPERTIES ENVIRONMENT "${env}" ENVIRONMENT_MODIFICATION "${unset}")
+endforeach()

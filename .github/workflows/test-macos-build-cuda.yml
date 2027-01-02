@@ -1,8 +1,9 @@
-name: Test on macOS, build for Linux and Windows CUDA
+name: Test on macOS and Linux, build for Linux and Windows CUDA
 
 # Build and test on GitHub's Apple Silicon runners (macOS 15 and 26): an older chip and
 # older macOS than the M4 / macOS 27 machines kite is developed on. Correctness only; the
-# runners are virtualised, so timings mean nothing. The SME tests skip on M1 (no SME).
+# runners are virtualised, so timings mean nothing. The SME tests skip on M1 (no SME). On Linux x86-64 the
+# code the backends share is tested, on gwnum.
 #
 # Runs on pull requests and on main. Not on branch pushes (the pull request covers them) or on tags
 # (the release workflow builds and tests those).
@@ -56,12 +57,27 @@ jobs:
       - uses: actions/checkout@v7
       - name: Machine
         run: sw_vers && sysctl -n machdep.cpu.brand_string hw.ncpu
-      - name: Install GMP (for the test_gmp checks)
-        run: brew install gmp
       - name: Build
         run: cmake -S . -B build && make -C build -j3
       - name: Test
-        run: cd build && ctest -LE long --output-on-failure
+        run: cd build && ctest -LE long --output-on-failure -j3 && ../tools/check-no-gwnum.sh kite-prst
+
+  # The code every backend shares (the Fermat and LLR tests, proofs, checkpoints), on gwnum and on the
+  # portable C. gwnum is built once for each version and kept in GitHub's cache, so mersenne.org is not
+  # asked for it on every run.
+  linux-gwnum:
+    name: Linux gwnum build and test
+    needs: untested
+    if: needs.untested.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: .cache/gwnum
+          key: gwnum-${{ hashFiles('tools/gwnum-version.txt', 'tools/get-gwnum.sh') }}
+      - name: Build and test
+        run: tools/test.sh
 
   # The Linux x86-64 GPU build, as the release makes it. The runners have no GPU, so the CUDA tests
   # run on a machine with one; this checks that it builds, asks the system for nothing beyond libc

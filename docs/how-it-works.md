@@ -83,6 +83,6 @@ src/gwnum.c           gwnum backend for x86-64 (builds with KITE_GWNUM_DIR only)
 src/ref_fft.c         scalar reference backend (oracle, tiny sizes)
 gen/gen_kernels.py    assembly generator
 tools/                kite, kite_prst, gmp_ref, xcheck, kbench, sweep_err, fit_bpw.py, sme_probe
-tests/                GMP comparisons, stage-kernel tests, known residues, and reference.csv: 2,348
-                      numbers with answers computed by GMP alone (tools/make_reference.c)
+tests/                answers computed by GMP alone (tools/make_reference.c) and the tests against them,
+                      stage-kernel tests, and known residues from PRST. tools/test.sh runs them
 ```

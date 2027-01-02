@@ -3,9 +3,9 @@
 GPU memory on to tests of other sizes: check-host.py KITE-PRST [AT_ONCE] [ROUNDS] [MAXN]
 
 The other checks start a process for each candidate and never do that. Rows come from
-tests/known_residues.csv and tests/reference_residues.txt, shuffled (the seed is printed). From n =
-300000 a test also saves a proof, which kite checks itself. Counts and graphs (KITE_CUDA_GRAPH, default
-off) are fixed rather than measured. Exits 1 on any failure."""
+tests/known_residues.csv and tests/reference_residues.txt, shuffled the same way each time (SEED=N gives
+another order). From n = 300000 a test also saves a proof, which kite checks itself. Counts and graphs
+(KITE_CUDA_GRAPH, default off) are fixed rather than measured. Exits 1 on any failure."""
 import os, random, re, shutil, subprocess, sys, tempfile, threading, time
 
 kite = os.path.abspath(sys.argv[1])
@@ -20,7 +20,7 @@ for name, sep in (("known_residues.csv", ","), ("reference_residues.txt", None))
         k, n = int(w[0]), int(w[1])
         if all((k * pow(2, n, q) - 1) % q for q in range(3, 1000, 2)):  # else kite-prst skips the test
             rows[k, n] = w[2]
-seed = int(os.environ.get("SEED", time.time()))
+seed = int(os.environ.get("SEED", 1))
 random.seed(seed)
 work = [r for _ in range(rounds) for r in random.sample(sorted(rows.items()), len(rows))]
 tmp = tempfile.mkdtemp(prefix="kite-host-")

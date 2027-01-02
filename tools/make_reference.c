@@ -1,19 +1,27 @@
-// Reference answers for tests/reference.csv, computed with GMP alone: no FFT code of kite's, and
-// nothing from PRST or gwnum. The one file shared with kite is md5.c, the hash in a proof.
-// Usage: make_reference any|prime SEED COUNT KMIN KMAX NMIN NMAX
-// Prints COUNT lines "k,n,fermat,llr,cert16,cert512" for random odd k and random n; the same arguments give
-// the same lines. "prime" keeps only the N = k*2^n-1 that are prime.
+// Reference answers for the tests, computed with GMP alone: no FFT code of kite's, and nothing from
+// PRST or gwnum. The one source file shared with kite is md5.c.
+// Usage: make_reference any|prime SEED COUNT KMIN KMAX NMIN NMAX     (tests/reference.csv)
+//        make_reference one K N                                      (tests/full_size.csv)
+//        make_reference squarings COUNT < lines "length,k,n"         (tests/fft_lengths.csv)
+// The first prints COUNT lines for random odd k and random n; the same arguments give the same lines.
+// "prime" keeps only the N = k*2^n-1 that are prime. "one" does the number given, without the LLR test.
+// Both print k,n,fermat,llr,cert16,cert512,files16,files512:
 //   fermat  low 64 bits of 3^(N-1) mod N (1 for a prime)
-//   llr     "prime"; "factor" if choosing P finds one; else the low 64 bits of V_{(N+1)/2}(P, -1)
+//   llr     "prime"; "factor" if choosing P finds one; else the low 64 bits of V_{(N+1)/2}(P, -1);
+//           "-" if not computed
 //   cert16  RES64 of the raw certificate of a proof with 16 points
 //   cert512 the same with 512 points, as primecrunch's tests have; "-" for n < 512, too short for it
-// tools/make_reference.sh has the arguments the file was made with.
+//   files16, files512  MD5 of every file of that proof, one after the other: points 0 to 16 (or 512),
+//           the products, and the certificate. docs/prst-compat.md has their format
+// "squarings" adds to each line the MD5 of x^(2^COUNT) mod N, for the x of tests/start_value.h.
+// tools/make_reference.sh has the arguments the files were made with.
 #include <gmp.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../tests/start_value.h"
 #include "md5.h"
 
 enum { LEVELS = 9, POINTS = 1 << LEVELS };  // the longest proof, of 2^LEVELS points
@@ -64,6 +72,34 @@ static void hash_giant(kite_md5 *m, const mpz_t x) {
     free(w);
 }
 
+static void hash_u32(kite_md5 *m, uint32_t v) { kite_md5_update(m, &v, 4); }
+
+// A proof file: its header, then x as a word count and words. A certificate ends with two more
+// numbers, both 0 here, so two word counts of 0.
+enum { POINT = 1, PRODUCT = 3, CERTIFICATE = 4 };
+
+static void hash_file(kite_md5 *m, uint32_t type, uint32_t fingerprint, uint32_t iteration, const mpz_t x) {
+    hash_u32(m, 0x9f2b3cd4);
+    hash_u32(m, 4 | type << 16);
+    if (fingerprint) hash_u32(m, fingerprint);
+    hash_u32(m, iteration);
+    hash_u32(m, mpz_sgn(x) ? (uint32_t)((mpz_sizeinbase(x, 2) + 31) / 32) : 0);
+    hash_giant(m, x);
+    if (type == CERTIFICATE) hash_u32(m, 0), hash_u32(m, 0);
+}
+
+// The fingerprint in point and product files: the first word of MD5(N mod 3417905339, "3.n")
+static uint32_t points_fingerprint(uint32_t fp) {
+    char id[32];
+    uint8_t d[16];
+    kite_md5 m;
+    kite_md5_init(&m);
+    hash_u32(&m, fp);
+    kite_md5_update(&m, id, (size_t)snprintf(id, sizeof id, "3.%" PRIu32, n));
+    kite_md5_final(&m, d);
+    return d[0] | d[1] << 8 | d[2] << 16 | (uint32_t)d[3] << 24;
+}
+
 static void challenge(mpz_t h, const mpz_t Y, const mpz_t D) {
     uint32_t fp = (uint32_t)mpz_fdiv_ui(N, 3417905339ul);
     uint8_t d[16];
@@ -83,13 +119,28 @@ static void challenge(mpz_t h, const mpz_t Y, const mpz_t D) {
     }
 }
 
-// The raw certificate of a proof with 2^levels points.
-static uint64_t certificate(int levels, const uint32_t *at, mpz_t *x, int npoints, const mpz_t xn) {
+// The RES64 of the raw certificate of a proof with 2^levels points, and the MD5 of its files. The
+// first 2^levels - 1 of the npoints values x, at positions at, are its points 1 to 2^levels - 1.
+static uint64_t certificate(int levels, const uint32_t *at, mpz_t *x, int npoints, const mpz_t x0,
+                            const mpz_t xn, char files[33]) {
     static term t[POINTS];
     static int from[POINTS];
-    mpz_t Y, D, h, p;
-    mpz_inits(Y, D, h, p, NULL);
+    mpz_t X, Y, D, h, p;
+    mpz_inits(X, Y, D, h, p, NULL);
     for (int i = 0; i < POINTS; i++) mpz_init(t[i].e);
+    uint32_t fp = (uint32_t)mpz_fdiv_ui(N, 3417905339ul), fp_points = points_fingerprint(fp);
+    kite_md5 md5;
+    kite_md5_init(&md5);
+    hash_file(&md5, POINT, fp_points, 0, x0);
+    for (uint32_t last = 0, count = (1u << levels) - 1, i = 0; i < count; i++) {  // by position
+        uint32_t next = 0;
+        for (uint32_t j = 1; j < count; j++)
+            if (at[j] > last && (at[next] <= last || at[j] < at[next])) next = j;
+        last = at[next];
+        hash_file(&md5, POINT, fp_points, last, x[next]);
+    }
+    hash_file(&md5, POINT, fp_points, n, xn);
+    mpz_set(X, x0);  // as one number, for the certificate
     mpz_set(Y, xn);
     t[0].at = 0;
     mpz_set_ui(t[0].e, 1);
@@ -114,10 +165,15 @@ static uint64_t certificate(int levels, const uint32_t *at, mpz_t *x, int npoint
                 reduce(D);
             }
         }
+        hash_file(&md5, PRODUCT, fp_points, (uint32_t)level, D);
         challenge(h, Y, D);
         mpz_powm(p, D, h, N);
         mpz_mul(Y, Y, p);
         reduce(Y);
+        mpz_powm(X, X, h, N);
+        if (M % 2) square(X);
+        mpz_mul(X, X, D);
+        reduce(X);
         for (int i = 0; i < terms; i++) {
             t[terms + i].at = t[i].at + M - H;
             mpz_set(t[terms + i].e, t[i].e);
@@ -126,9 +182,11 @@ static uint64_t certificate(int levels, const uint32_t *at, mpz_t *x, int npoint
         }
         M = H;
     }
+    hash_file(&md5, CERTIFICATE, fp, M, X);
+    kite_md5_final_hex(&md5, files);
     uint64_t res = low64(Y);
     for (int i = 0; i < POINTS; i++) mpz_clear(t[i].e);
-    mpz_clears(Y, D, h, p, NULL);
+    mpz_clears(X, Y, D, h, p, NULL);
     return res;
 }
 
@@ -151,28 +209,41 @@ static int positions(int levels, uint32_t *at) {
 
 static int has_cert512(void) { return n >= 512; }
 
-static void fermat(uint64_t *res, uint64_t *cert16, uint64_t *cert512) {
+typedef struct {
+    uint64_t res, cert16, cert512;
+    char files16[33], files512[33];
+} answers;
+
+static void fermat(answers *a) {
     uint32_t at[POINTS];
-    mpz_t x, xs[POINTS], t;
+    mpz_t x0, x, xs[POINTS], t;
     int count = positions(has_cert512() ? 9 : 4, at);
-    mpz_inits(x, t, NULL);
+    mpz_inits(x0, x, t, NULL);
     for (int j = 0; j < count; j++) mpz_init(xs[j]);
     mpz_set_ui(x, 3);
     mpz_powm_ui(x, x, k, N);
+    mpz_set(x0, x);
     for (uint32_t i = 1; i <= n; i++) {
         square(x);
         for (int j = 0; j < count; j++)
             if (at[j] == i) mpz_set(xs[j], x);
     }
-    *cert16 = certificate(4, at, xs, count, x);
-    if (has_cert512()) *cert512 = certificate(9, at, xs, count, x);
+    a->cert16 = certificate(4, at, xs, count, x0, x, a->files16);
+    if (has_cert512()) a->cert512 = certificate(9, at, xs, count, x0, x, a->files512);
     mpz_set_ui(t, 9);  // x = 3^(N+1)
     mpz_invert(t, t, N);
     mpz_mul(x, x, t);
     mpz_mod(x, x, N);
-    *res = low64(x);
+    a->res = low64(x);
     for (int j = 0; j < count; j++) mpz_clear(xs[j]);
-    mpz_clears(x, t, NULL);
+    mpz_clears(x0, x, t, NULL);
+}
+
+static void print_answers(const answers *a, const char *llr_result) {
+    printf("%" PRIu64 ",%" PRIu32 ",%016" PRIX64 ",%s,%016" PRIX64, k, n, a->res, llr_result, a->cert16);
+    if (has_cert512()) printf(",%016" PRIX64 ",%s,%s\n", a->cert512, a->files16, a->files512);
+    else printf(",-,%s,-\n", a->files16);
+    fflush(stdout);
 }
 
 // ---- LLR --------------------------------------------------------------------------------------
@@ -223,15 +294,40 @@ static int llr(uint64_t *res) {
     return verdict;
 }
 
-// ---- choosing the numbers ---------------------------------------------------------------------
-static uint64_t state;
-static uint64_t rng(void) {  // splitmix64
-    uint64_t z = state += 0x9E3779B97F4A7C15ull;
-    z = (z ^ z >> 30) * 0xBF58476D1CE4E5B9ull;
-    z = (z ^ z >> 27) * 0x94D049BB133111EBull;
-    return z ^ z >> 31;
+// ---- squarings of one number -------------------------------------------------------------------
+static void set_N(void) {
+    mpz_set_ui(N, k);
+    mpz_mul_2exp(N, N, n);
+    mpz_sub_ui(N, N, 1);
 }
 
+static int squarings(int count) {
+    char line[200];
+    uint32_t length;
+    while (fgets(line, sizeof line, stdin)) {
+        if (sscanf(line, "%" SCNu32 ",%" SCNu64 ",%" SCNu32, &length, &k, &n) != 3) return 2;
+        set_N();
+        size_t limbs = START_LIMBS(n);
+        uint64_t *l = malloc(8 * limbs);
+        start_value(l, k, n);
+        mpz_t x;
+        mpz_init(x);
+        mpz_import(x, limbs, -1, 8, 0, 0, l);
+        free(l);
+        for (int i = 0; i < count; i++) square(x);
+        kite_md5 m;
+        char hex[33];
+        kite_md5_init(&m);
+        hash_giant(&m, x);
+        kite_md5_final_hex(&m, hex);
+        printf("%" PRIu32 ",%" PRIu64 ",%" PRIu32 ",%s\n", length, k, n, hex);
+        fflush(stdout);
+        mpz_clear(x);
+    }
+    return 0;
+}
+
+// ---- choosing the numbers ---------------------------------------------------------------------
 static uint32_t powmod2(uint32_t e, uint32_t p) {
     uint64_t v = 1;
     for (int b = 31; b >= 0; b--) {
@@ -249,45 +345,50 @@ static int small_factor(uint32_t limit) {
 }
 
 int main(int argc, char **argv) {
+    mpz_inits(N, hi, q, r, NULL);
+    if (argc == 3 && !strcmp(argv[1], "squarings")) return squarings(atoi(argv[2]));
+    answers a;
+    if (argc == 4 && !strcmp(argv[1], "one")) {
+        k = strtoull(argv[2], 0, 10);
+        n = (uint32_t)atoi(argv[3]);
+        set_N();
+        fermat(&a);
+        print_answers(&a, "-");
+        return 0;
+    }
     if (argc != 8) {
-        fprintf(stderr, "usage: %s any|prime SEED COUNT KMIN KMAX NMIN NMAX\n", argv[0]);
+        fprintf(stderr, "usage: %s any|prime SEED COUNT KMIN KMAX NMIN NMAX, or one K N, or squarings COUNT\n",
+                argv[0]);
         return 2;
     }
     int primes = !strcmp(argv[1], "prime");
-    state = strtoull(argv[2], 0, 10);
+    uint64_t state = strtoull(argv[2], 0, 10);
     int count = atoi(argv[3]);
     uint64_t kmin = strtoull(argv[4], 0, 10), kmax = strtoull(argv[5], 0, 10);
     uint32_t nmin = (uint32_t)atoi(argv[6]), nmax = (uint32_t)atoi(argv[7]);
-    mpz_inits(N, hi, q, r, NULL);
     while (count > 0) {
-        k = (kmin + rng() % (kmax - kmin + 1)) | 1;
-        n = nmin + (uint32_t)(rng() % (nmax - nmin + 1));
+        k = (kmin + splitmix64(&state) % (kmax - kmin + 1)) | 1;
+        n = nmin + (uint32_t)(splitmix64(&state) % (nmax - nmin + 1));
         if (k < 3) continue;  // Mersenne numbers: the gwnum backend refuses them
         // multiples of 3 have no 3^-2, and for multiples of 5 choosing P always ends the LLR test
         if (small_factor(primes ? 20000 : 6)) continue;
-        mpz_set_ui(N, k);
-        mpz_mul_2exp(N, N, n);
-        mpz_sub_ui(N, N, 1);
-        uint64_t f, c16, c512, l = 0;
+        set_N();
+        uint64_t l = 0;
         if (primes) {  // the cheaper test first, as few get past it
             if (llr(&l) != LLR_PRIME) continue;
         }
-        fermat(&f, &c16, &c512);
+        fermat(&a);
         int verdict = llr(&l);
         // two different tests: a prime passes both, and a composite passing Fermat is not expected
-        if ((verdict == LLR_PRIME) != (f == 1)) {
+        if ((verdict == LLR_PRIME) != (a.res == 1)) {
             fprintf(stderr, "%" PRIu64 "*2^%" PRIu32 "-1: the Fermat and LLR tests disagree\n", k, n);
             return 1;
         }
-        printf("%" PRIu64 ",%" PRIu32 ",%016" PRIX64 ",", k, n, f);
-        if (verdict == LLR_COMPOSITE) printf("%016" PRIX64, l);
-        else printf("%s", verdict == LLR_PRIME ? "prime" : "factor");
-        printf(",%016" PRIX64 ",", c16);
-        if (has_cert512()) printf("%016" PRIX64 "\n", c512);
-        else printf("-\n");
-        fflush(stdout);
+        char result[17];
+        if (verdict == LLR_COMPOSITE) snprintf(result, sizeof result, "%016" PRIX64, l);
+        else strcpy(result, verdict == LLR_PRIME ? "prime" : "factor");
+        print_answers(&a, result);
         count--;
     }
-    mpz_clears(N, hi, q, r, NULL);
     return 0;
 }

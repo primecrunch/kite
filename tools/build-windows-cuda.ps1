@@ -51,5 +51,15 @@ $elf = & "$env:CUDA_PATH\bin\cuobjdump.exe" --list-elf $b | Out-String
 foreach ($s in $sms) { if ($elf -notmatch "sm_$s\.") { throw "no GPU code for sm_$s" } }
 $ptx = & "$env:CUDA_PATH\bin\cuobjdump.exe" --list-ptx $b | Out-String
 if ($ptx -notmatch 'sm_120') { throw "no PTX" }
+# as tools/check-no-gwnum.sh: a test runs, and not on gwnum, which releases leave out
+function Test-Backend($name) {
+    $env:KITE_BACKEND = $name
+    $out = & $b "1203*2^2003-1" -d -fermat a 3 2>&1 | Out-String
+    Remove-Item env:KITE_BACKEND -ErrorAction SilentlyContinue
+    return $out -match 'RES64: [0-9A-F]'
+}
+if (-not (Test-Backend "")) { throw "cannot run a test at all" }
+if (Test-Backend "gwnum") { throw "gwnum is in it" }
+$global:LASTEXITCODE = 0
 Write-Output "checked: needs $($dlls -join ' '); GPU code for sm_$($sms -join ', sm_') and PTX"
 Get-Item $b | Select-Object Name, Length

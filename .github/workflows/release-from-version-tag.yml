@@ -67,12 +67,10 @@ jobs:
         run: |
           v=$(sed -n 's/^#define KITE_VERSION "\(.*\)"/\1/p' include/kite.h)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME but KITE_VERSION is $v"; exit 1; }
-      - name: Install GMP (for the test_gmp checks)
-        run: brew install gmp
       - name: Build
         run: cmake -S . -B build && make -C build -j3
       - name: Test
-        run: cd build && ctest -LE long --output-on-failure
+        run: cd build && ctest -LE long --output-on-failure -j3 && ../tools/check-no-gwnum.sh kite-prst
       - name: Package
         run: |
           name=kite-${GITHUB_REF_NAME#v}-macos-arm64

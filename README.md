@@ -212,7 +212,7 @@ On an Apple Silicon Mac you need the Xcode command line tools, Python 3 and CMak
 
 ```sh
 xcode-select --install
-brew install cmake gmp        # gmp is for the tests
+brew install cmake
 git clone https://github.com/primecrunch/kite.git
 cd kite
 cmake -S . -B build && cmake --build build -j
@@ -224,8 +224,43 @@ binaries are made by `tools/build-linux-cuda.sh` (needs Docker) and `tools/build
 Without CUDA or gwnum, a Linux or Windows build has only slow, portable code meant for checking
 results. `-DKITE_GWNUM_DIR=<folder>` adds the gwnum backend for x86-64 processors: the folder holds
 `gwnum.h` and the prebuilt libraries under `linux64`, `mac64` or `win64`, laid out as in the `gwnum` folder of
-[PRST's framework](https://github.com/patnashev/arithmetic). gwnum has its own licence, so send
+[PRST's framework](https://github.com/patnashev/arithmetic). On Linux and Mac `tools/get-gwnum.sh` makes one from
+gwnum's source and prints its name. kite's own releases leave gwnum out. It has its own licence, so send
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) with any such build.
+
+### Testing it
+
+```sh
+tools/test.sh           # build kite and test every engine this machine has
+tools/test.sh --long    # with the long tests too, such as n = 2 million with a proof
+```
+
+The last lines say which engines were tested: NEON and SME on Apple Silicon, gwnum on x86-64, CUDA with
+an NVIDIA card and its compiler, and the portable C on all of them. On x86-64 it downloads gwnum's source from
+mersenne.org and builds it, in the version named in `tools/gwnum-version.txt`. To test other machines over
+ssh, give each a file like [`tests/machines/example.sh`](tests/machines/example.sh), which can also hold
+commands to run there before and after the tests, and name them: `tools/test.sh server laptop`.
+
+The answers were computed once by GMP alone (`tools/make_reference.sh`) and are in the repository, so the
+tests need neither GMP nor another prime-testing program:
+
+| File in `tests/` | What it has |
+|---|---|
+| `reference.csv` | 2,348 numbers, 402 of them prime: Fermat and LLR residues, and the hash of every file of their proofs with 16 and 512 points |
+| `full_size.csv` | the same without LLR at n = 600,002, 1,000,011 and 2,054,769 |
+| `fft_lengths.csv` | all 479 FFT lengths kite can use up to n = 20 million: the hash of a number after 500 squarings at each |
+| `arithmetic.csv` | every operation on 40 numbers |
+
+Each build also has the tests one by one (`ctest -N` lists them, `ctest -L neon` runs one engine's), and
+the programs take a backend and a range:
+
+```sh
+build/test_reference tests/reference.csv neon 8 20000       # NEON, 8 at a time, n up to 20,000
+build/test_reference tests/reference.csv auto 4 99999 1/8   # the first of 8 parts
+build/test_fft_lengths tests/fft_lengths.csv sme 4          # every FFT length on SME
+```
+
+[docs/testing.md](docs/testing.md) explains each test, how the answers were made and what is not covered.
 
 ### The `kite` tool
 
@@ -245,17 +280,6 @@ Options: `--threads T`, `--backend neon|cuda|gwnum|c2p|ref`, `--fft L` (force a 
 `--fault ITER` (inject an error to exercise the Gerbicz check). With `--expect`, the exit status says
 whether the residue matched.
 
-`tests/reference.csv` has 2,348 numbers, 402 of them prime, with their Fermat and LLR residues and the
-certificates of their proofs with 16 and 512 points, computed by GMP alone (`tools/make_reference.sh`).
-The tests above run every tenth number, and `ctest -R reference_all` the whole set, about 50 CPU
-minutes. `test_reference` runs them all, or a part, on any backend:
-
-```sh
-build/test_reference tests/reference.csv                 # every number, 4 at a time
-build/test_reference tests/reference.csv neon 8 20000    # NEON, 8 at a time, n up to 20,000
-build/test_reference tests/reference.csv auto 4 99999 1/8   # the first of 8 parts
-```
-
 `tools/primecrunch_fetch.py 9357:369717` fetches known residues from primecrunch's public API to
 test against, and `tests/run_known.sh` runs a file of them:
 
@@ -272,6 +296,7 @@ has RES64 `0000000000000001`.
 - [How it works](docs/how-it-works.md): the arithmetic, FFT, error checking and source layout
 - [Performance](docs/performance.md): measurements and speed history
 - [PRST compatibility](docs/prst-compat.md): arguments, output and proof files
+- [Testing](docs/testing.md): what each test does, how the answers were made and what is not covered
 - [CUDA workflow](docs/cuda-workflow.md): how GPU changes are tested and measured
 - [primecrunch forum](https://primecrunch.com/forum): questions and discussion
 

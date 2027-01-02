@@ -39,5 +39,6 @@ docker run --rm --platform linux/amd64 -e SMS="${KITE_CUDA_SMS:-75 80 86 89 90 1
   elf=$(/usr/local/cuda/bin/cuobjdump --list-elf $b)
   for s in $sms; do echo "$elf" | grep -q "sm_$s\." || { echo "no GPU code for sm_$s"; exit 1; }; done
   /usr/local/cuda/bin/cuobjdump --list-ptx $b | grep -q "sm_120" || { echo "no PTX"; exit 1; }
+  tools/check-no-gwnum.sh $b
   echo "checked: needs $needed; $glibc at most; GPU code for sm_$(echo $sms | sed "s/ /, sm_/g") and PTX"'
 ls -l build-linux-cuda/kite-prst
