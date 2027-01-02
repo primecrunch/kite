@@ -1,4 +1,4 @@
-# Release build of kite-prst for Windows x86-64 with the CUDA backend, the counterpart of
+# Release build of kite-prst for Windows x86-64 with the CUDA and gwnum backends, the counterpart of
 # build-linux-cuda.sh: CUDA 13.0 (NVIDIA driver 580 or newer), GPU code for sm_75 to sm_120 plus
 # PTX for later GPUs, the CUDA runtime and the C runtime linked statically. The C sources build
 # with clang-cl (they use __int128, which MSVC lacks); cuda.cu with nvcc, whose host compiler on
@@ -7,8 +7,9 @@
 # Run on a Windows x86-64 machine with Visual Studio 2022 (C++ tools and its clang-cl component;
 # CUDA 13.0 rejects Visual Studio 2026)
 # and CMake. Installs the CUDA compiler and runtime parts of the 13.0.2 toolkit if CUDA_PATH has
-# no nvcc. Then checks the binary, which needs no GPU: it asks for no C/C++ runtime or CUDA DLL,
-# and carries code for every GPU listed. KITE_CUDA_SMS="120" builds for those GPUs only.
+# no nvcc. gwnum's library for Windows comes ready built in its source zip, from mersenne.org. Then
+# checks the binary, which needs no GPU: it asks for no C/C++ runtime or CUDA DLL, carries code for
+# every GPU listed, and gets a test right on gwnum. KITE_CUDA_SMS="120" builds for those GPUs only.
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 $sms = if ($env:KITE_CUDA_SMS) { $env:KITE_CUDA_SMS -split ' ' } else { @(75, 80, 86, 89, 90, 100, 120) }
@@ -24,18 +25,11 @@ if (-not $env:CUDA_PATH -or -not (Test-Path "$env:CUDA_PATH\bin\nvcc.exe")) {
 $nvcc = "$env:CUDA_PATH\bin\nvcc.exe"
 & $nvcc --version
 
-# MSVC's environment (nvcc's host compiler, the linker, the Windows SDK), from vcvars64 of a
-# Visual Studio CUDA 13.0 supports: 2019 or 2022 (versions 16 and 17), not 2026
-$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * `
-    -version "[16.0,18.0)" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (-not $vs) { throw "no Visual Studio 2019 or 2022 with the C++ tools" }
-cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
-    if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] }
-}
+. tools/windows-env.ps1  # Visual Studio, $gwnum and $link
 
 $archs = (($sms | ForEach-Object { "$_-real" }) + "120-virtual") -join ';'
-cmake -S . -B build-windows-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DKITE_CUDA=ON `
-    -DCMAKE_C_COMPILER=clang-cl "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCMAKE_CUDA_ARCHITECTURES=$archs"
+cmake -S . -B build-windows-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DKITE_CUDA=ON "-DKITE_GWNUM_DIR=$($gwnum -replace '\\', '/')" `
+    -DCMAKE_C_COMPILER=clang-cl "-DCMAKE_LINKER=$link" "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCMAKE_CUDA_ARCHITECTURES=$archs"
 if ($LASTEXITCODE) { throw "cmake configure failed" }
 cmake --build build-windows-cuda --target kite-prst
 if ($LASTEXITCODE) { throw "build failed" }
@@ -51,5 +45,11 @@ $elf = & "$env:CUDA_PATH\bin\cuobjdump.exe" --list-elf $b | Out-String
 foreach ($s in $sms) { if ($elf -notmatch "sm_$s\.") { throw "no GPU code for sm_$s" } }
 $ptx = & "$env:CUDA_PATH\bin\cuobjdump.exe" --list-ptx $b | Out-String
 if ($ptx -notmatch 'sm_120') { throw "no PTX" }
+# as tools/check-gwnum.sh: a test on gwnum, which a build without it refuses
+$env:KITE_BACKEND = "gwnum"
+$out = & $b "1203*2^90001-1" -d -fermat a 3 2>&1 | Out-String
+Remove-Item env:KITE_BACKEND
+if ($out -notmatch 'RES64: 4BE9F1953E350085') { throw "did not get a test right on gwnum: $out" }
+$global:LASTEXITCODE = 0
 Write-Output "checked: needs $($dlls -join ' '); GPU code for sm_$($sms -join ', sm_') and PTX"
 Get-Item $b | Select-Object Name, Length

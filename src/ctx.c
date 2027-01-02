@@ -327,7 +327,7 @@ static int build_layout(kite_ctx *ctx) {
     return 0;
 }
 
-kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
+static kite_ctx *ctx_on(kite_backend b, uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
     if (c != -1 || k == 0 || (k & 1) == 0 || n < 8) return NULL;
     if (k >= (1ull << 30)) return NULL;
     kite_ctx *ctx = calloc(1, sizeof *ctx);
@@ -335,24 +335,29 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
     ctx->k = k;
     ctx->n = n;
     ctx->c = c;
-    ctx->L = o && o->fft_len ? o->fft_len
+    int plain = b == KITE_BACKEND_GWNUM;  // the backend has its own layout and FFT length
+    ctx->L = plain           ? (o ? o->fft_len : 0)
+           : o && o->fft_len ? o->fft_len
            : o && o->edge   ? kite_choose_fft_len_edge(k, n)
                             : kite_choose_fft_len(k, n);
     ctx->threads = o && o->threads ? o->threads : 1;
     ctx->variant = o ? o->variant : 0;
+    ctx->edge = o ? o->edge : 0;
     ctx->plan_order = o && o->plan_order ? (o->plan_order - 1) & 3 : kite_tuned_plan_order(ctx->L);
     ctx->rows = o && o->rows ? o->rows : kite_tuned_rows(ctx->L);
     ctx->err_every = 1;
-    if (!kite_fft_len_ok(ctx->L) || ctx->L > n) goto fail;
-
-    ctx->bits = malloc(ctx->L);
-    ctx->w = kite_alloc(ctx->L * sizeof(double));
-    ctx->oscale = kite_alloc(ctx->L * sizeof(double));
-    ctx->tmpdig = kite_alloc(ctx->L * sizeof(int64_t));
     ctx->nlimbs = (n + 64 + 63) / 64;
     ctx->Nlimbs = calloc(ctx->nlimbs, sizeof(uint64_t));
-    if (!ctx->bits || !ctx->w || !ctx->oscale || !ctx->tmpdig || !ctx->Nlimbs) goto fail;
-    if (build_layout(ctx)) goto fail;
+    if (!ctx->Nlimbs) goto fail;
+    if (!plain) {
+        if (!kite_fft_len_ok(ctx->L) || ctx->L > n) goto fail;
+        ctx->bits = malloc(ctx->L);
+        ctx->w = kite_alloc(ctx->L * sizeof(double));
+        ctx->oscale = kite_alloc(ctx->L * sizeof(double));
+        ctx->tmpdig = kite_alloc(ctx->L * sizeof(int64_t));
+        if (!ctx->bits || !ctx->w || !ctx->oscale || !ctx->tmpdig) goto fail;
+        if (build_layout(ctx)) goto fail;
+    }
 
     // N = k*2^n - 1
     {
@@ -364,7 +369,6 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
         }
     }
 
-    kite_backend b = o ? o->backend : KITE_BACKEND_AUTO;
     switch (b) {
     case KITE_BACKEND_REF:
         ctx->ops = &kite_ref_ops;
@@ -388,6 +392,11 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
         ctx->ops = &kite_cuda_ops;
         break;
 #endif
+#ifdef KITE_HAVE_GWNUM
+    case KITE_BACKEND_GWNUM:
+        ctx->ops = &kite_gwnum_ops;
+        break;
+#endif
     default:
         goto fail;
     }
@@ -402,6 +411,24 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
 fail:
     kite_ctx_free(ctx);
     return NULL;
+}
+
+kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
+    kite_backend b = o ? o->backend : KITE_BACKEND_AUTO;
+#ifdef KITE_HAVE_GWNUM
+    if (b == KITE_BACKEND_AUTO && k != 1) {
+        // For a tiny n gwnum can have no FFT of the length asked for, as k has to fit in four words of it:
+        // on AVX-512 up to n = 2,000 with the largest k. The portable C does those, at no less than the
+        // length it needs, as the one asked for may be next after gwnum's.
+        kite_ctx *ctx = ctx_on(KITE_BACKEND_GWNUM, k, n, c, o);
+        if (ctx || n >= 10000) return ctx;
+        kite_opts portable = o ? *o : (kite_opts){0};
+        uint32_t L = kite_choose_fft_len(k, n);
+        if (portable.fft_len && portable.fft_len < L) portable.fft_len = L;
+        return ctx_on(b, k, n, c, &portable);
+    }
+#endif
+    return ctx_on(b, k, n, c, o);
 }
 
 void kite_ctx_distrust(kite_ctx *ctx) { ctx->suspect = 1; }
@@ -436,6 +463,24 @@ uint32_t kite_transform_primes(const kite_ctx *ctx) {
     return 0;
 }
 const char *kite_backend_name(const kite_ctx *ctx) { return ctx->ops->name; }
+#ifdef KITE_HAVE_GWNUM
+void kite_gwnum_description(const kite_ctx *ctx, char *buf, size_t len);
+#endif
+void kite_fft_description(const kite_ctx *ctx, char *buf, size_t len) {
+#ifdef KITE_HAVE_GWNUM
+    if (ctx->ops == &kite_gwnum_ops) {
+        kite_gwnum_description(ctx, buf, len);
+        return;
+    }
+#endif
+    uint32_t L = kite_transform_len(ctx), primes = kite_transform_primes(ctx);  // primes: 0 on a CPU
+    char lab[32];
+    if (L % (1u << 20) == 0) snprintf(lab, sizeof lab, "%uM", L >> 20);
+    else if (L % 1024 == 0) snprintf(lab, sizeof lab, "%uK", L >> 10);
+    else snprintf(lab, sizeof lab, "%u", L);
+    if (primes) snprintf(buf, len, "CUDA FFT length %s, %u prime%s", lab, primes, primes == 1 ? "" : "s");
+    else snprintf(buf, len, "NEON FFT length %s", lab);
+}
 int kite_exact(const kite_ctx *ctx) { return ctx->ops->exact; }
 uint32_t kite_variant(const kite_ctx *ctx) { return ctx->variant; }
 
@@ -771,6 +816,15 @@ void kite_value_to_digits(const kite_ctx *ctx, const uint64_t *v, int64_t *dig) 
 }
 
 void kite_get_limbs(kite_ctx *ctx, const kite_num *x, uint64_t *limbs) {
+    if (ctx->ops->plain) {
+        size_t np = ctx->nlimbs + 2;
+        uint64_t *v = calloc(np, sizeof(uint64_t));
+        ctx->ops->get_value(ctx, x, v);
+        kite_reduce_mod_N(ctx, v, np);
+        memcpy(limbs, v, ctx->nlimbs * sizeof(uint64_t));
+        free(v);
+        return;
+    }
     if (!ctx->ops->get_value) {
         int64_t *dig = ctx->tmpdig;
         ctx->ops->to_digits(ctx, x, dig);
@@ -793,6 +847,10 @@ void kite_get_limbs(kite_ctx *ctx, const kite_num *x, uint64_t *limbs) {
 
 void kite_set_limbs(kite_ctx *ctx, kite_num *x, const uint64_t *limbs) {
     kite_sum_forget(ctx, x);
+    if (ctx->ops->plain) {
+        ctx->ops->set_value(ctx, x, limbs);
+        return;
+    }
     size_t nl = ctx->nlimbs + 1;
     uint64_t *a = calloc(nl, sizeof(uint64_t));
     memcpy(a, limbs, ctx->nlimbs * sizeof(uint64_t));

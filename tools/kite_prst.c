@@ -31,6 +31,7 @@
 #include <mach-o/dyld.h>
 #endif
 
+#include "internal.h"
 #include "kite.h"
 #include "plat.h"
 #include "prstproof.h"
@@ -319,19 +320,14 @@ static int parse(args *A, int argc, char **argv) {
     return 0;
 }
 
-static void fft_label(uint32_t L, char *buf, size_t len) {
-    if (L % (1u << 20) == 0) snprintf(buf, len, "%uM", L >> 20);
-    else if (L % 1024 == 0) snprintf(buf, len, "%uK", L >> 10);
-    else snprintf(buf, len, "%u", L);
-}
-
 // edge: the FFT length kite_prp chooses (at the round-off limit, with careful redos)
-// KITE_BACKEND=cuda (or ref, c2p, neon, sme) picks the arithmetic; the default is the
+// KITE_BACKEND=cuda (or gwnum, ref, c2p, neon, sme) picks the arithmetic; the default is the
 // platform's fastest CPU backend.
 static kite_backend env_backend(void) {
     const char *s = getenv("KITE_BACKEND");
     if (!s || !*s) return KITE_BACKEND_AUTO;
     if (!strcmp(s, "cuda")) return KITE_BACKEND_CUDA;
+    if (!strcmp(s, "gwnum")) return KITE_BACKEND_GWNUM;
     if (!strcmp(s, "ref")) return KITE_BACKEND_REF;
     if (!strcmp(s, "c2p")) return KITE_BACKEND_C2P;
     if (!strcmp(s, "neon")) return KITE_BACKEND_NEON;
@@ -354,6 +350,14 @@ static kite_ctx *open_ctx_variant(const args *A, kite_opts *o, uint32_t variant)
     o->threads = A->threads > 1 ? (uint32_t)A->threads : 1;
     o->variant = variant;
     return kite_ctx_new(A->k, A->n, -1, o);
+}
+
+// For a proof step that returned PP_ROUNDOFF: frees ctx and opens the next FFT length. NULL if there
+// is none.
+static kite_ctx *longer_ctx(const args *A, kite_opts *o, kite_ctx *ctx) {
+    o->fft_len = kite_next_fft_len(kite_fft_len(ctx) + 1);
+    kite_ctx_free(ctx);
+    return o->fft_len ? kite_ctx_new(A->k, A->n, -1, o) : NULL;
 }
 
 // Checks the products just saved under prefix, as the server's check will: build the certificate
@@ -398,13 +402,11 @@ static void remove_points(const char *prefix, int count) {
 }
 
 static void announce_fft(const args *A, kite_ctx *ctx) {
-    char lab[32];
-    fft_label(kite_transform_len(ctx), lab, sizeof lab);
+    char d[256];
     (void)A;
-    uint32_t primes = kite_transform_primes(ctx);  // 0 on a CPU
+    kite_fft_description(ctx, d, sizeof d);
     // The primecrunch client recognises the line by "Using ... FFT length", so an NTT is called one too
-    if (primes) out("Using CUDA FFT length %s, %u prime%s.\n", lab, primes, primes == 1 ? "" : "s");
-    else out("Using NEON FFT length %s.\n", lab);
+    out("Using %s.\n", d);
 }
 
 // ---- Fermat test with optional proof points -------------------------------------------
@@ -727,6 +729,9 @@ static int run_fermat(const args *A) {
         int prc = c2 ? pp_save_products(c2, A->k, A->n, A->a, A->proof_count, R.prefix,
                                         check || A->proof_keep, &S->abort_flag, &raw)
                      : -1;
+        if (prc == PP_ROUNDOFF && (c2 = longer_ctx(A, &o, c2)))  // carries on from the products written
+            prc = pp_save_products(c2, A->k, A->n, A->a, A->proof_count, R.prefix, check || A->proof_keep,
+                                   &S->abort_flag, &raw);
         if (c2) kite_ctx_free(c2);
         if (!prc && check) {
             int bad = check_products(A, R.prefix, 1);
@@ -866,7 +871,9 @@ static int run_build(const args *A) {
     out("%s Building certificate from %d products.\n", A->expr, depth);
     uint64_t res = 0;
     int rc = pp_build_cert(ctx, A->k, A->n, A->a, A->proof_count, prefix, A->proof_keep, &res);
-    kite_ctx_free(ctx);
+    if (rc == PP_ROUNDOFF && (ctx = longer_ctx(A, &o, ctx)))
+        rc = pp_build_cert(ctx, A->k, A->n, A->a, A->proof_count, prefix, A->proof_keep, &res);
+    if (ctx) kite_ctx_free(ctx);
     if (rc) return 1;
     out("%s certificate RES64: %016" PRIX64 ", time: %.1f s.\n", A->expr, res, now() - t);
     result_save("%s certificate RES64: %016" PRIX64 ", time: %d s.\n", A->expr, res,
@@ -888,7 +895,9 @@ static int run_cert(const args *A) {
     uint64_t res = 0;
     uint32_t M = 0;
     int rc = pp_verify_cert(ctx, A->k, A->n, path, &res, &M);
-    kite_ctx_free(ctx);
+    if (rc == PP_ROUNDOFF && (ctx = longer_ctx(A, &o, ctx)))
+        rc = pp_verify_cert(ctx, A->k, A->n, path, &res, &M);
+    if (ctx) kite_ctx_free(ctx);
     if (rc) return 1;
     out("Verifying certificate of %s, complexity = %u.\n", A->expr, M);
     out("%s certificate RES64: %016" PRIX64 ", time: %.1f s.\n", A->expr, res, now() - t);

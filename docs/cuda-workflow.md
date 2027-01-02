@@ -135,8 +135,9 @@ done
 
 ## 6. Correctness at production size
 
-1. `ctest -R cuda` in the branch's build directory (6 tests, about 2 minutes). These only reach
-   n = 1M.
+1. `tools/test.sh --long` on the machine with the card: each arithmetic (`tp`, `tp3`, `gold`) at every
+   transform length up to n = 20M, the reference set, and full tests with proofs to n = 2.05M, all against
+   GMP. `ctest -L cuda` in a build directory runs the GPU's tests alone.
 2. Full tests at the sizes above with both builds, RES64 compared; base is the reference. About
    20 minutes with the two builds running side by side:
    `~/kite-$b/build/kite prp 2393 $n --backend cuda`.

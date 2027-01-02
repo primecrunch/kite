@@ -367,6 +367,7 @@ int pp_save_products(kite_ctx *ctx, uint64_t k, uint64_t n, uint32_t a, int coun
         power(ctx, h[first], T, D);
         kite_mul(ctx, Y, T);
     }
+    if (!roundoff_ok(ctx)) goto roundoff;
 
     for (int i = first; i < t; i++) {
         if (abort_flag && *abort_flag) {
@@ -400,6 +401,7 @@ int pp_save_products(kite_ctx *ctx, uint64_t k, uint64_t n, uint32_t a, int coun
                 }
             }
         }
+        if (!roundoff_ok(ctx)) goto roundoff;  // before the product is written: a rerun trusts it
         // the product, and the challenge from the committed Y and this product
         pp_from_num(ctx, D, &dg);
         char path[4096];
@@ -414,10 +416,7 @@ int pp_save_products(kite_ctx *ctx, uint64_t k, uint64_t n, uint32_t a, int coun
         pp_giant_free(&dg);
         power(ctx, h[i], T, D);  // D^h
         kite_mul(ctx, Y, T);
-        if (!roundoff_ok(ctx)) {
-            fprintf(stderr, "round-off error while compressing proof points.\n");
-            goto out;
-        }
+        if (!roundoff_ok(ctx)) goto roundoff;
     }
     pp_from_num(ctx, Y, &yg);
     *raw_res64 = pp_res64(&yg);
@@ -430,6 +429,10 @@ int pp_save_products(kite_ctx *ctx, uint64_t k, uint64_t n, uint32_t a, int coun
         }
     }
     rc = 0;
+    goto out;
+roundoff:
+    fprintf(stderr, "round-off error while compressing proof points.\n");
+    rc = PP_ROUNDOFF;
 out:
     for (int i = 0; i < t; i++) kite_num_free(ctx, tree[i]);
     free(tree);
@@ -537,6 +540,7 @@ int pp_build_cert(kite_ctx *ctx, uint64_t k, uint64_t n, uint32_t a, int count,
         int ok = giants_equal(&g, &dg);
         pp_giant_free(&dg);
         pp_giant_free(&g);
+        if (!roundoff_ok(ctx)) goto roundoff;
         if (!ok) {
             fprintf(stderr, "invalid a^k.\n");
             goto out;
@@ -565,10 +569,7 @@ int pp_build_cert(kite_ctx *ctx, uint64_t k, uint64_t n, uint32_t a, int count,
         kite_mul(ctx, X, D);
         power(ctx, h, T, D);
         kite_mul(ctx, Y, T);
-        if (!roundoff_ok(ctx)) {
-            fprintf(stderr, "round-off error while building the certificate.\n");
-            goto out;
-        }
+        if (!roundoff_ok(ctx)) goto roundoff;
     }
     pp_from_num(ctx, Y, &yg);
     if (yg.len == 0) {
@@ -601,6 +602,10 @@ int pp_build_cert(kite_ctx *ctx, uint64_t k, uint64_t n, uint32_t a, int count,
         }
     }
     rc = 0;
+    goto out;
+roundoff:
+    fprintf(stderr, "round-off error while building the certificate.\n");
+    rc = PP_ROUNDOFF;
 out:
     free(pos);
     kite_num_free(ctx, X);
@@ -635,8 +640,10 @@ int pp_verify_cert(kite_ctx *ctx, uint64_t k, uint64_t n, const char *path, uint
     uint32_t B = (uint32_t)sqrt((double)M);
     if (B < 1) B = 1;
     int rc = -1;
+    kite_reset_roundoff(ctx);
     for (int attempt = 0; attempt < 3 && rc; attempt++) {
-        kite_reset_roundoff(ctx);
+        // the same arithmetic again has the same round-off, so that is for a longer FFT to put right
+        if (!roundoff_ok(ctx)) break;
         // d_t = prod_{j<=t} x_{jB}; check d_T == d_{T-1}^(2^B) * x_0 once at the end
         kite_copy(ctx, x, x0);
         kite_copy(ctx, d, x0);
@@ -671,6 +678,10 @@ int pp_verify_cert(kite_ctx *ctx, uint64_t k, uint64_t n, const char *path, uint
         }
         pp_giant_free(&g1);
         pp_giant_free(&g2);
+    }
+    if (rc && !roundoff_ok(ctx)) {
+        fprintf(stderr, "round-off error while verifying the certificate.\n");
+        rc = PP_ROUNDOFF;
     }
     if (Mout) *Mout = (uint32_t)M;
     kite_num_free(ctx, x0);

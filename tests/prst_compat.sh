@@ -41,7 +41,19 @@ mkdir v && cp prst_1107603830.cert v/verify.cert && cd v || exit 1
 expect_line cert.out "certificate RES64: EC81DC6893506908"
 cd ..
 
-"$kp" -v | grep -q "^kite version [0-9]*\.[0-9]*\.[0-9]*$" || { echo "FAIL -v banner"; fail=1; }
+# The round-off is over the limit at the first FFT length kite picks for this proof. Up to 0.1.51 it
+# failed, and a third run took the products left behind and gave a wrong certificate. The RES64 is
+# from GMP (tests/reference.csv).
+"$kp" "9195*2^531-1" -d -fermat a 3 -proof save 16 > short.out 2>&1 || fail=1
+expect_line short.out "raw certificate RES64: 99C253B5D305FEE2"
+
+# The same for the certificate's check, on c2p: up to 0.1.51 it turned down a valid certificate.
+"$kp" "7911*2^1061-1" -d -fermat a 3 -proof save 16 > short2.out 2>&1 || fail=1
+"$kp" "7911*2^1061-1" -d -fermat a 3 -proof build 16 >> short2.out 2>&1 || fail=1
+KITE_BACKEND=c2p "$kp" "7911*2^1061-1" -d -proof cert default > short3.out 2>&1 || fail=1
+expect_line short3.out "certificate RES64: 0B6CD7FEBCB43A54"
+
+"$kp" -v | tr -d '\r' | grep -q "^kite version [0-9]*\.[0-9]*\.[0-9]*$" || { echo "FAIL -v banner"; fail=1; }
 
 [ $fail = 0 ] && echo "prst compatibility: OK"
 exit $fail
