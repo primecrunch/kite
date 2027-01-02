@@ -10,7 +10,7 @@
 #include "reference.h"
 
 // every PARTS'th number of the file from n = NMIN, so 28 numbers in all
-enum { BLOCK = 50, BLOCKS = 10, ROUND = BLOCK * BLOCKS, POINTS = 16, STOPS = 5, NMIN = 5000, PARTS = 53 };
+enum { BLOCK = 50, BLOCKS = 10, ROUND = BLOCK * BLOCKS, PROOF_POINTS = 16, STOPS = 5, NMIN = 5000, PARTS = 53 };
 static const char *PREFIX = "test_stop";
 static char verified[100], unverified[100];
 
@@ -71,7 +71,7 @@ static uint64_t place(const row *r, int i) {  // a block's end, in a different p
 }
 
 static int fermat(const row *r, int kill, uint64_t fault, const char *what) {
-    uint32_t at[POINTS + 1];
+    uint32_t at[PROOF_POINTS + 1];
     char files[33];
     kite_prp_result res;
     uint64_t resume_at = 0;
@@ -79,14 +79,14 @@ static int fermat(const row *r, int kill, uint64_t fault, const char *what) {
     if (!ctx) return fail(r, "context", -1, 0, 0);
     interruption in = {.files = {r->k, r->n, PREFIX, kite_limbs(ctx)}, .kill = kill};
     kite_ctx_free(ctx);
-    pp_points((uint32_t)r->n, POINTS, at);
+    pp_points((uint32_t)r->n, PROOF_POINTS, at);
     remove_files(PREFIX);
     for (int i = 0; i <= STOPS; i++) {
         in.stop = 0;
         in.stop_at = i < STOPS ? place(r, i) : 0;
         if (in.stop_at && in.stop_at <= resume_at) continue;
         kite_prp_opts o = {.fft = fft, .gerbicz_block = BLOCK, .gerbicz_blocks = BLOCKS, .checkpoint = verified,
-                           .checkpoint_secs = 1e-9, .points = at, .npoints = POINTS + 1, .on_point = point,
+                           .checkpoint_secs = 1e-9, .points = at, .npoints = PROOF_POINTS + 1, .on_point = point,
                            .point_arg = &in, .progress = interrupt, .progress_arg = &in, .abort_flag = &in.stop};
         if (kill) o.checkpoint_unverified = unverified, o.unverified_secs = 1e-9;
         if (fault && i == 1) o.inject_fault_at = in.stop_at - 2 * BLOCK - 7;  // in the round the kill ends
@@ -103,7 +103,7 @@ static int fermat(const row *r, int kill, uint64_t fault, const char *what) {
         if (kill) keep(verified, 1), keep(unverified, 1);
     }
     if (res.res64 != r->fermat) return fail(r, what, 0, res.res64, r->fermat);
-    int rc = make_proof(r, PREFIX, POINTS, fft, files);
+    int rc = make_proof(r, PREFIX, PROOF_POINTS, fft, files);
     if (rc || strcmp(files, r->files16)) return fail(r, "proof files", rc, 0, 0);
     return 0;
 }
@@ -115,7 +115,7 @@ static int proof(const row *r) {
     volatile int stop = 1;
     kite_ctx *ctx = kite_ctx_new(r->k, r->n, -1, &fft);
     remove_with_md5(PREFIX, "%s.prod.%d", 2);
-    int rc = pp_save_products(ctx, r->k, r->n, 3, POINTS, PREFIX, 1, &stop, &res64);
+    int rc = pp_save_products(ctx, r->k, r->n, 3, PROOF_POINTS, PREFIX, 1, &stop, &res64);
     kite_ctx_free(ctx);
     if (rc != PP_ABORTED) return fail(r, "stop while making the products", rc, 0, 0);
     for (int have = 0; have <= 4; have++) {
@@ -126,7 +126,7 @@ static int proof(const row *r) {
             FILE *f = have < 4 ? fopen(path, "wb") : NULL;
             if (f) fwrite("\xd4\x3c\x2b\x9f\x04", 1, 5, f), fclose(f);
         }
-        rc = make_proof(r, PREFIX, POINTS, fft, files);
+        rc = make_proof(r, PREFIX, PROOF_POINTS, fft, files);
         if (rc || strcmp(files, r->files16)) return fail(r, "proof with products already made", rc, (uint64_t)have, 0);
     }
     return 0;

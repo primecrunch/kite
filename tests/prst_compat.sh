@@ -53,7 +53,7 @@ expect_line short.out "raw certificate RES64: 99C253B5D305FEE2"
 KITE_BACKEND=c2p "$kp" "7911*2^1061-1" -d -proof cert default > short3.out 2>&1 || fail=1
 expect_line short3.out "certificate RES64: 0B6CD7FEBCB43A54"
 
-"$kp" -v | grep -q "^kite version [0-9]*\.[0-9]*\.[0-9]*$" || { echo "FAIL -v banner"; fail=1; }
+"$kp" -v | tr -d '\r' | grep -q "^kite version [0-9]*\.[0-9]*\.[0-9]*$" || { echo "FAIL -v banner"; fail=1; }
 
 [ $fail = 0 ] && echo "prst compatibility: OK"
 exit $fail

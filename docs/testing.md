@@ -41,6 +41,17 @@ means a missing engine, and on your own machine that is not a failure.
 
 With an otherwise idle RTX 5070, `--long` adds about 35 minutes for each of the GPU's three arithmetics.
 
+### On Windows
+
+```powershell
+tools/test-windows.ps1          # build kite and test gwnum and the portable C
+tools/test-windows.ps1 -Long    # with the long tests too
+```
+
+It needs Visual Studio 2022 with the C++ tools and clang-cl, CMake, Python 3 and Git, whose bash runs the
+shell scripts. gwnum comes ready built in its source zip. The script does not test CUDA, and it cannot be
+started from another machine with `tools/test.sh NAME`.
+
 ### On other machines
 
 Copy [`tests/machines/example.sh`](../tests/machines/example.sh) to `tests/machines/NAME.sh` and fill in the
@@ -196,7 +207,8 @@ stopped part way must carry on from the products already made. LLR tests are sto
 
 ### For kite as a whole
 
-These run once on each machine, on the engine kite picks there: NEON, gwnum or the portable C.
+These run once on each machine, on the engine kite picks there: NEON, gwnum or the portable C. The three `timed`
+tests are left out on Windows, which has no such signals. `stop` covers the same restarts there.
 
 | Test | What it does |
 |---|---|
@@ -263,7 +275,7 @@ The last is a long test, so a run without `--long` does not catch that fault.
 ## CI and releases
 
 GitHub runs the tests, without the long ones, on a Mac with an M1 (NEON and the portable C; the SME tests skip)
-and on x86-64 Linux (gwnum and the portable C). It has no GPU or SME, so before a release run:
+and on x86-64 Linux and Windows (gwnum and the portable C). It has no GPU or SME, so before a release run:
 
 ```sh
 tools/test.sh --long MACHINES     # between them, an M4 or later and an NVIDIA GPU
@@ -284,7 +296,8 @@ Three checks are not part of `tools/test.sh`:
 
 - **gwnum's AVX-512 code at full size.** GitHub's Linux machine had AVX-512 when this was written and ran the
   default tests on it. The long tests have not run on such a processor.
-- **Windows:** the release build does one small test on gwnum, and no more.
+- **Windows on a GPU.** The release build is only checked to have code for each GPU. The long tests have not run on
+  Windows either.
 - **A whole test at every length.** 500 squarings show that a length's arithmetic is right. They would miss a fault
   that needs one rare value.
 - **n above 20 million.**

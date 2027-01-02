@@ -5,7 +5,7 @@
 // Usage: test_repeat CSV BACKEND [NMAX]
 #include "reference.h"
 
-enum { POINTS = 16, NMIN = 2000, PARTS = 89 };  // every PARTS'th number from n = NMIN
+enum { PROOF_POINTS = 16, NMIN = 2000, PARTS = 89 };  // every PARTS'th number from n = NMIN
 static const char *PREFIX = "test_repeat";
 
 int main(int argc, char **argv) {
@@ -23,19 +23,19 @@ int main(int argc, char **argv) {
     if (no_engine(backend)) return NO_ENGINE;
     for (const row *r = rows; r < rows + count; r++) {
         kite_prp_result res[RUNS];
-        uint32_t at[POINTS + 1];
-        pp_points((uint32_t)r->n, POINTS, at);
+        uint32_t at[PROOF_POINTS + 1];
+        pp_points((uint32_t)r->n, PROOF_POINTS, at);
         for (int i = 0; i < RUNS; i++) {
             kite_opts fft = {.backend = backend, .threads = THREADS[i]};
             kite_ctx *ctx = kite_ctx_new(r->k, r->n, -1, &fft);
             if (!ctx) return printf("FAIL no %s FFT for %" PRIu64 "*2^%" PRIu64 "-1\n", argv[2], r->k, r->n), 1;
             proof_files files = {r->k, r->n, PREFIX, kite_limbs(ctx)};
             kite_ctx_free(ctx);
-            kite_prp_opts o = {.fft = fft, .points = at, .npoints = POINTS + 1, .on_point = save_point, .point_arg = &files};
+            kite_prp_opts o = {.fft = fft, .points = at, .npoints = PROOF_POINTS + 1, .on_point = save_point, .point_arg = &files};
             char hash[33] = "";
             remove_files(PREFIX);
             int rc = kite_prp(r->k, r->n, 3, &o, &res[i]);
-            if (!rc) rc = make_proof(r, PREFIX, POINTS, fft, hash);
+            if (!rc) rc = make_proof(r, PREFIX, PROOF_POINTS, fft, hash);
             if (rc || res[i].res64 != r->fermat || strcmp(hash, r->files16)) {
                 printf("FAIL %" PRIu64 "*2^%" PRIu64 "-1 on %u threads: status %d, RES64 %016" PRIX64 ", files %s\n", r->k,
                        r->n, THREADS[i], rc, res[i].res64, hash);

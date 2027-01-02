@@ -241,6 +241,8 @@ mersenne.org and builds it, in the version named in `tools/gwnum-version.txt`. T
 ssh, give each a file like [`tests/machines/example.sh`](tests/machines/example.sh), which can also hold
 commands to run there before and after the tests, and name them: `tools/test.sh server laptop`.
 
+On Windows `tools/test-windows.ps1` tests gwnum and the portable C, but not CUDA.
+
 The answers were computed once by GMP alone (`tools/make_reference.sh`) and are in the repository, so the
 tests need neither GMP nor another prime-testing program:
 
