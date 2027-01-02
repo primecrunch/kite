@@ -11,7 +11,6 @@
 // `prp` runs the library driver (Gerbicz-checked) and prints RES64, the low 64
 // bits of base^(N-1) mod N in hex; with --expect it exits non-zero on mismatch.
 #include <inttypes.h>
-#include <pthread.h>
 #ifdef __APPLE__
 #include <pthread/qos.h>
 #endif
@@ -22,6 +21,7 @@
 #include <time.h>
 
 #include "kite.h"
+#include "plat.h"
 
 static double now(void) {
     struct timespec ts;

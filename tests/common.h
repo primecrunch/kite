@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "kite.h"
 #include "md5.h"
@@ -55,7 +54,7 @@ static inline int no_engine(kite_backend id) {
 // Threads for one of kite's tests, no more than the cores: they wait for each other without sleeping, so with
 // one too many each waits for a turn. GitHub's Macs have 3 cores, and took 18 minutes over test_repeat.
 static inline uint32_t use_threads(uint32_t wanted) {
-    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    long cores = plat_cores();
     return cores > 0 && wanted > cores ? (uint32_t)cores : wanted;
 }
 

@@ -1,0 +1,3 @@
+# Windows checks out text with CRLF. The shell scripts and the answer files have to stay as they are.
+*.sh text eol=lf
+*.csv text eol=lf

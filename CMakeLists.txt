@@ -150,6 +150,7 @@ add_executable(sweep_err tools/sweep_err.c)
 target_link_libraries(sweep_err kitelib)
 
 add_executable(kite tools/kite.c)
+target_include_directories(kite PRIVATE src)
 target_link_libraries(kite kitelib)
 
 add_executable(kite-prst tools/kite_prst.c)
@@ -172,13 +173,17 @@ if(KITE_HAVE_GWNUM)  # Mersenne numbers are refused (gwnum's licence)
 endif()
 add_test(NAME kite_rejects_plus_one COMMAND $<TARGET_FILE:kite> prp "5*2^5000+1")
 set_tests_properties(kite_rejects_plus_one PROPERTIES PASS_REGULAR_EXPRESSION "is not of the form")
-add_test(NAME known_residues COMMAND ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 100000)
-add_test(NAME known_residues_threads COMMAND ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 100000 --threads 2)
-add_test(NAME known_residues_long COMMAND ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 1000000)
+if(WIN32)  # the shell scripts run in Git's bash: the one in System32 is WSL's
+  find_program(KITE_BASH bash PATHS "$ENV{ProgramFiles}/Git/bin" NO_DEFAULT_PATH REQUIRED)
+endif()
+add_test(NAME known_residues COMMAND ${KITE_BASH} ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 100000)
+add_test(NAME known_residues_threads COMMAND ${KITE_BASH} ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 100000 --threads 2)
+add_test(NAME known_residues_long COMMAND ${KITE_BASH} ${CMAKE_SOURCE_DIR}/tests/run_known.sh $<TARGET_FILE:kite> ${CMAKE_SOURCE_DIR}/tests/known_residues.csv 1000000)
 set_tests_properties(known_residues_long PROPERTIES LABELS long)
-add_test(NAME prst_compat COMMAND ${CMAKE_SOURCE_DIR}/tests/prst_compat.sh $<TARGET_FILE:kite-prst>)
+add_test(NAME prst_compat COMMAND ${KITE_BASH} ${CMAKE_SOURCE_DIR}/tests/prst_compat.sh $<TARGET_FILE:kite-prst>)
 # damaged proof files rejected or mis-verified as PRST 14.0.1888 does
 add_test(NAME prst_faults COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/prst_faults.py $<TARGET_FILE:kite-prst>)
+if(NOT WIN32)  # which has no such signals. test_stop.c covers the same restarts
 # SIGTERM mid-test: stops within a second, resumes from the checkpoint, same residue
 add_test(NAME prst_resume COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/prst_resume.py $<TARGET_FILE:kite-prst>)
 # SIGKILL inside the first Gerbicz round: resumes from the unverified checkpoint, same residue
@@ -189,6 +194,7 @@ add_test(NAME prst_kill COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/
 add_test(NAME prst_proof_stop COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/prst_proof_stop.py $<TARGET_FILE:kite-prst>)
 # these three go by the clock, so each run stops somewhere else. test_stop.c stops at set iterations
 set_tests_properties(prst_resume prst_kill prst_proof_stop PROPERTIES LABELS timed RUN_SERIAL ON)
+endif()
 if(NOT KITE_HAVE_GWNUM)  # they test kite's own FFT lengths and the NEON sum check
   add_test(NAME edge_careful COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/edge_careful.py $<TARGET_FILE:kite>)
   add_test(NAME sum_check COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/sum_check.py $<TARGET_FILE:kite>)
