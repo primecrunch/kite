@@ -51,8 +51,11 @@ if (-not (Test-Path "$gwnum\win64\gwnum64.lib")) {
 }
 
 $archs = (($sms | ForEach-Object { "$_-real" }) + "120-virtual") -join ';'
+# Microsoft's linker, as for Prime95: clang-cl's lld-link refuses a symbol in gwnum's hg_blend.obj
+$link = "$($env:VCToolsInstallDir)bin\Hostx64\x64\link.exe" -replace '\\', '/'
+if (-not (Test-Path $link)) { throw "no $link" }
 cmake -S . -B build-windows-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DKITE_CUDA=ON "-DKITE_GWNUM_DIR=$($gwnum -replace '\\', '/')" `
-    -DCMAKE_C_COMPILER=clang-cl "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCMAKE_CUDA_ARCHITECTURES=$archs"
+    -DCMAKE_C_COMPILER=clang-cl "-DCMAKE_LINKER=$link" "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCMAKE_CUDA_ARCHITECTURES=$archs"
 if ($LASTEXITCODE) { throw "cmake configure failed" }
 cmake --build build-windows-cuda --target kite-prst
 if ($LASTEXITCODE) { throw "build failed" }
