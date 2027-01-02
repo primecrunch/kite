@@ -225,8 +225,8 @@ Without CUDA or gwnum, a Linux or Windows build has only slow, portable code mea
 results. `-DKITE_GWNUM_DIR=<folder>` adds the gwnum backend for x86-64 processors: the folder holds
 `gwnum.h` and the prebuilt libraries under `linux64`, `mac64` or `win64`, laid out as in the `gwnum` folder of
 [PRST's framework](https://github.com/patnashev/arithmetic). On Linux and Mac `tools/get-gwnum.sh` makes one from
-gwnum's source and prints its name. kite's own releases leave gwnum out. It has its own licence, so send
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) with any such build.
+gwnum's source and prints its name. kite's Linux and Windows releases have gwnum in them. It has its own
+licence, so send [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) with any such build.
 
 ### Testing it
 

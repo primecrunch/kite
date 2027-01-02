@@ -110,7 +110,7 @@ The full output is in `build-test/ctest.log`, on the machine that ran the tests.
 |---|---|---|
 | `neon` | floating-point FFT, Apple Silicon's NEON units | any Apple Silicon Mac. kite's own choice there |
 | `sme` | the same FFT on the SME units | M4 and later |
-| `gwnum` | gwnum's floating-point FFT | x86-64. Not in kite's releases |
+| `gwnum` | gwnum's floating-point FFT | x86-64. kite's own choice there |
 | `cuda_tp` | whole numbers modulo two primes below 2^30 | an NVIDIA GPU |
 | `cuda_tp3` | the same with three primes | an NVIDIA GPU |
 | `cuda_gold` | whole numbers modulo one prime, 2^64 − 2^32 + 1 (Goldilocks) | an NVIDIA GPU |
@@ -151,8 +151,9 @@ Three tests are the exception, labelled `timed`. They send real signals to `kite
 slightly different iteration each run.
 
 **Refusals are counted, not hidden.** NEON, SME and the portable C may have no FFT short enough for n below
-1,500, nor gwnum below 600, and gwnum's licence rules out Mersenne numbers (k = 1). Those are reported as
-skipped. Any other refusal is a failure.
+1,500. Nor may gwnum below 600, or below 2,500 when k is over 16 million. gwnum's licence rules out Mersenne
+numbers (k = 1). Those are reported as skipped. Any other refusal is a failure, and `auto` may refuse nothing:
+where gwnum has no FFT, kite uses the portable C.
 
 **The portable C has one allowance.** kite's limits on n were fitted to the NEON engine, and at a few lengths the
 portable C has more round-off. If it is wrong at a length with a round-off over 0.40, where a real test would
@@ -173,7 +174,7 @@ Each name ends in the engine, such as `reference_neon`.
 | `fft_lengths_variant` | the same with the arithmetic a GPU test is checked with | the second opinion has to be right too |
 | `reference` | every tenth number of `reference.csv`, 235 in all, n from 301 to 98,000: see below | whole tests, from the start to a verified proof |
 | `stop` | 28 numbers, stopped or killed at five places each and run again | checkpoints: nothing lost but the last block, and the same answer |
-| `repeat` | 20 numbers, each run twice on 1, 2 and 4 threads | the same round-off to the last bit, the same redos and the same files |
+| `repeat` | 20 numbers, each run twice on 1, 2 and 4 threads (no more than the machine has cores) | the same round-off to the last bit, the same redos and the same files |
 | `reference_all` (long) | all 2,348 numbers, 402 of them prime | as `reference` |
 | `full_size` (long) | whole tests with proofs at n = 600,002, 1,000,011 and 2,054,769 | the sizes primecrunch tests. The last is one that kite 0.1.31 got wrong on a GPU |
 
@@ -268,8 +269,8 @@ and on x86-64 Linux (gwnum and the portable C). It has no GPU or SME, so before 
 tools/test.sh --long MACHINES     # between them, an M4 or later and an NVIDIA GPU
 ```
 
-Releases leave gwnum out. Each release build runs `tools/check-no-gwnum.sh`, or the same check in
-`tools/build-windows-cuda.ps1`, and fails if the program can run on gwnum.
+The Linux and Windows releases have gwnum in them. Each of those builds does a test on it and fails if the
+answer is wrong or gwnum is missing (`tools/check-gwnum.sh`, and the same in `tools/build-windows-cuda.ps1`).
 
 Three checks are not part of `tools/test.sh`:
 
@@ -281,8 +282,9 @@ Three checks are not part of `tools/test.sh`:
 
 ## What it does not cover
 
-- **gwnum's AVX-512 code**, which needs a processor that has it, and gwnum on Windows.
-- **Windows** in general: the release build checks that the program runs, and no more.
+- **gwnum's AVX-512 code at full size.** GitHub's Linux machine had AVX-512 when this was written and ran the
+  default tests on it. The long tests have not run on such a processor.
+- **Windows:** the release build does one small test on gwnum, and no more.
 - **A whole test at every length.** 500 squarings show that a length's arithmetic is right. They would miss a fault
   that needs one rare value.
 - **n above 20 million.**

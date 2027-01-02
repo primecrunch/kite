@@ -1,7 +1,7 @@
 # Third-party notices
 
 kite is MIT licensed (see [LICENSE](LICENSE)). Builds with the gwnum backend (`KITE_GWNUM_DIR` set;
-x86-64 only) also contain the libraries below. This file goes with any such binary.
+x86-64 only), such as the Linux and Windows releases, also contain the libraries below. This file goes with any such binary.
 
 ## gwnum
 

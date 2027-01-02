@@ -229,7 +229,7 @@ int main(int argc, char **argv) {
     int at_once = argc > 3 ? atoi(argv[3]) : 4, part = 1, parts = 1, known = argc < 3;
     uint64_t nmax = argc > 4 ? strtoull(argv[4], 0, 10) : UINT64_MAX;
     if (argc > 2) known = !parse_backend(argv[2], &backend);
-    if (argc > 6) threads = (uint32_t)atoi(argv[6]);
+    if (argc > 6) threads = use_threads((uint32_t)atoi(argv[6]));
     if (argc > 5 && (sscanf(argv[5], "%d/%d", &part, &parts) != 2 || part < 1 || part > parts)) known = 0;
     if (argc < 2 || !known || at_once < 1 || at_once > MAX_AT_ONCE) {
         fprintf(stderr, "usage: %s CSV [BACKEND [AT_ONCE [NMAX [PART/PARTS [THREADS]]]]]\n", argv[0]);

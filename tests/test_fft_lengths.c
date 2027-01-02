@@ -173,7 +173,7 @@ int main(int argc, char **argv) {
     }
     if (!pick && no_engine(backend)) return NO_ENGINE;
     int at_once = argc > 3 ? atoi(argv[3]) : 4;
-    if (argc > 5) threads = (uint32_t)atoi(argv[5]);
+    if (argc > 5) threads = use_threads((uint32_t)atoi(argv[5]));
     if (argc > 6) variant = (uint32_t)atoi(argv[6]);
     if (read_rows(argv[pick ? 2 : 1], argc > 4 ? (uint32_t)atoi(argv[4]) : UINT32_MAX)) {
         fprintf(stderr, "%s: cannot be read\n", argv[pick ? 2 : 1]);

@@ -1,4 +1,4 @@
-# Release build of kite-prst for Windows x86-64 with the CUDA backend, the counterpart of
+# Release build of kite-prst for Windows x86-64 with the CUDA and gwnum backends, the counterpart of
 # build-linux-cuda.sh: CUDA 13.0 (NVIDIA driver 580 or newer), GPU code for sm_75 to sm_120 plus
 # PTX for later GPUs, the CUDA runtime and the C runtime linked statically. The C sources build
 # with clang-cl (they use __int128, which MSVC lacks); cuda.cu with nvcc, whose host compiler on
@@ -7,8 +7,9 @@
 # Run on a Windows x86-64 machine with Visual Studio 2022 (C++ tools and its clang-cl component;
 # CUDA 13.0 rejects Visual Studio 2026)
 # and CMake. Installs the CUDA compiler and runtime parts of the 13.0.2 toolkit if CUDA_PATH has
-# no nvcc. Then checks the binary, which needs no GPU: it asks for no C/C++ runtime or CUDA DLL,
-# and carries code for every GPU listed. KITE_CUDA_SMS="120" builds for those GPUs only.
+# no nvcc. gwnum's library for Windows comes ready built in its source zip, from mersenne.org. Then
+# checks the binary, which needs no GPU: it asks for no C/C++ runtime or CUDA DLL, carries code for
+# every GPU listed, and gets a test right on gwnum. KITE_CUDA_SMS="120" builds for those GPUs only.
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 $sms = if ($env:KITE_CUDA_SMS) { $env:KITE_CUDA_SMS -split ' ' } else { @(75, 80, 86, 89, 90, 100, 120) }
@@ -33,8 +34,24 @@ cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
     if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] }
 }
 
+# gwnum, the version and SHA-256 in tools/gwnum-version.txt, laid out as tools/get-gwnum.sh does
+$version, $sha = (Get-Content tools/gwnum-version.txt -TotalCount 1) -split ' '
+if ($version -notmatch '^(\d+)\.(\d+)b(\d+)$') { throw "gwnum-version.txt: $version" }
+$major, $minor, $build = $matches[1..3]
+$gwnum = "$PWD\.cache\gwnum\$version-win64"
+if (-not (Test-Path "$gwnum\win64\gwnum64.lib")) {
+    $zip = Join-Path ([IO.Path]::GetTempPath()) "gwnum-$version.zip"
+    $source = Join-Path ([IO.Path]::GetTempPath()) "gwnum-$version"
+    Invoke-WebRequest "https://www.mersenne.org/download/software/v$major/$major.$minor/p95v$major${minor}b$build.source.zip" -OutFile $zip
+    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $sha) { throw "gwnum ${version}: not the SHA-256 in gwnum-version.txt" }
+    Expand-Archive $zip $source -Force
+    New-Item -ItemType Directory -Force "$gwnum\win64" | Out-Null
+    Copy-Item "$source\gwnum\*.h" $gwnum
+    Copy-Item "$source\gwnum\gwnum64.lib" "$gwnum\win64"
+}
+
 $archs = (($sms | ForEach-Object { "$_-real" }) + "120-virtual") -join ';'
-cmake -S . -B build-windows-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DKITE_CUDA=ON `
+cmake -S . -B build-windows-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DKITE_CUDA=ON "-DKITE_GWNUM_DIR=$($gwnum -replace '\\', '/')" `
     -DCMAKE_C_COMPILER=clang-cl "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCMAKE_CUDA_ARCHITECTURES=$archs"
 if ($LASTEXITCODE) { throw "cmake configure failed" }
 cmake --build build-windows-cuda --target kite-prst
@@ -51,15 +68,11 @@ $elf = & "$env:CUDA_PATH\bin\cuobjdump.exe" --list-elf $b | Out-String
 foreach ($s in $sms) { if ($elf -notmatch "sm_$s\.") { throw "no GPU code for sm_$s" } }
 $ptx = & "$env:CUDA_PATH\bin\cuobjdump.exe" --list-ptx $b | Out-String
 if ($ptx -notmatch 'sm_120') { throw "no PTX" }
-# as tools/check-no-gwnum.sh: a test runs, and not on gwnum, which releases leave out
-function Test-Backend($name) {
-    $env:KITE_BACKEND = $name
-    $out = & $b "1203*2^2003-1" -d -fermat a 3 2>&1 | Out-String
-    Remove-Item env:KITE_BACKEND -ErrorAction SilentlyContinue
-    return $out -match 'RES64: [0-9A-F]'
-}
-if (-not (Test-Backend "")) { throw "cannot run a test at all" }
-if (Test-Backend "gwnum") { throw "gwnum is in it" }
+# as tools/check-gwnum.sh: a test on gwnum, which a build without it refuses
+$env:KITE_BACKEND = "gwnum"
+$out = & $b "1203*2^90001-1" -d -fermat a 3 2>&1 | Out-String
+Remove-Item env:KITE_BACKEND
+if ($out -notmatch 'RES64: 4BE9F1953E350085') { throw "did not get a test right on gwnum: $out" }
 $global:LASTEXITCODE = 0
 Write-Output "checked: needs $($dlls -join ' '); GPU code for sm_$($sms -join ', sm_') and PTX"
 Get-Item $b | Select-Object Name, Length

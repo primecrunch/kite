@@ -10,6 +10,7 @@ name: Release from version tag
 #                                   kite-prst.exe for Windows x86-64 with an NVIDIA GPU (driver
 #                                   580+), the binary the Windows primecrunch client embeds
 #   SHA256SUMS
+# The Linux and Windows builds also have gwnum, for the processor.
 on:
   push:
     tags: ['v*']
@@ -30,7 +31,7 @@ jobs:
           v=$(sed -n 's/^#define KITE_VERSION "\(.*\)"/\1/p' include/kite.h)
           name=kite-$v-linux-amd64-cuda
           mkdir -p dist/$name
-          cp build-linux-cuda/kite-prst dist/$name/
+          cp build-linux-cuda/kite-prst LICENSE THIRD-PARTY-NOTICES.md dist/$name/
           tar -C dist -czf dist/$name.tar.gz $name
       - uses: actions/upload-artifact@v7
         with:
@@ -51,7 +52,7 @@ jobs:
           $v = (Select-String -Path include/kite.h -Pattern '^#define KITE_VERSION "(.*)"').Matches[0].Groups[1].Value
           $name = "kite-$v-windows-amd64-cuda"
           New-Item -ItemType Directory -Force "dist/$name" | Out-Null
-          Copy-Item build-windows-cuda/kite-prst.exe "dist/$name/"
+          Copy-Item build-windows-cuda/kite-prst.exe, LICENSE, THIRD-PARTY-NOTICES.md "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
       - uses: actions/upload-artifact@v7
         with:
@@ -70,7 +71,7 @@ jobs:
       - name: Build
         run: cmake -S . -B build && make -C build -j3
       - name: Test
-        run: cd build && ctest -LE long --output-on-failure -j3 && ../tools/check-no-gwnum.sh kite-prst
+        run: cd build && ctest -LE long --output-on-failure -j3
       - name: Package
         run: |
           name=kite-${GITHUB_REF_NAME#v}-macos-arm64
@@ -105,9 +106,11 @@ jobs:
           cat > notes.md <<EOF
           kite $VERSION for Apple Silicon Macs (macOS 11 or later).
 
-          kite-$VERSION-linux-amd64-cuda.tar.gz is kite-prst for Linux x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 580 or newer, glibc 2.34 or newer), run with KITE_BACKEND=cuda.
+          kite-$VERSION-linux-amd64-cuda.tar.gz is kite-prst for Linux x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 580 or newer, glibc 2.34 or newer), run with KITE_BACKEND=cuda. Without that it runs on the processor, with George Woltman's gwnum library.
 
-          kite-$VERSION-windows-amd64-cuda.zip is kite-prst.exe for Windows 10 (1803) or later on x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 580 or newer), run with KITE_BACKEND=cuda.
+          kite-$VERSION-windows-amd64-cuda.zip is kite-prst.exe for Windows 10 (1803) or later on x86-64 with an NVIDIA GPU (RTX 20 series or later, driver 580 or newer), run with KITE_BACKEND=cuda. Without that it runs on the processor, with gwnum.
+
+          gwnum has its own licence: see THIRD-PARTY-NOTICES.md in both archives.
           EOF
           gh release create "$GITHUB_REF_NAME" --title "kite $VERSION" --notes-file notes.md \
             dist/kite-$VERSION-macos-arm64.tar.gz dist/kite-$VERSION-linux-amd64-cuda.tar.gz \

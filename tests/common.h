@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "kite.h"
 #include "md5.h"
@@ -31,11 +32,13 @@ static inline const char *backend_name(kite_backend id) {
     return "?";
 }
 
-// Whether the backend may have no FFT short enough for this number. "auto" always has one, and gwnum
-// refuses Mersenne numbers.
+// Whether the backend may have no FFT for this number at one of the lengths a test uses. "auto" always has
+// one. gwnum refuses Mersenne numbers, and on AVX-512 it has no second or third length for a tiny n with a
+// large k.
 static inline int may_refuse(kite_backend id, uint64_t k, uint64_t n) {
     if (id == KITE_BACKEND_AUTO) return 0;
-    return id == KITE_BACKEND_GWNUM ? k == 1 || n < 600 : n < 1500;
+    if (id == KITE_BACKEND_GWNUM) return k == 1 || n < 600 || (k >> 24 && n < 2500);
+    return n < 1500;
 }
 
 // The exit status for a machine without the engine, which ctest shows as skipped
@@ -47,6 +50,13 @@ static inline int no_engine(kite_backend id) {
     if (!ctx) printf("this build or machine has no %s\n", backend_name(id));
     else kite_ctx_free(ctx);
     return !ctx;
+}
+
+// Threads for one of kite's tests, no more than the cores: they wait for each other without sleeping, so with
+// one too many each waits for a turn. GitHub's Macs have 3 cores, and took 18 minutes over test_repeat.
+static inline uint32_t use_threads(uint32_t wanted) {
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    return cores > 0 && wanted > cores ? (uint32_t)cores : wanted;
 }
 
 static inline void run_threads(int count, void *(*worker)(void *)) {

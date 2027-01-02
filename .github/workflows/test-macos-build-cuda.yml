@@ -60,7 +60,7 @@ jobs:
       - name: Build
         run: cmake -S . -B build && make -C build -j3
       - name: Test
-        run: cd build && ctest -LE long --output-on-failure -j3 && ../tools/check-no-gwnum.sh kite-prst
+        run: cd build && ctest -LE long --output-on-failure -j3
 
   # The code every backend shares (the Fermat and LLR tests, proofs, checkpoints), on gwnum and on the
   # portable C. gwnum is built once for each version and kept in GitHub's cache, so mersenne.org is not
@@ -89,6 +89,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/cache@v6  # gwnum, as in linux-gwnum
+        with:
+          path: .cache/gwnum-ubuntu22.04
+          key: linux-cuda-gwnum-${{ hashFiles('tools/gwnum-version.txt', 'tools/get-gwnum.sh', 'tools/build-linux-cuda.sh') }}
       - name: Build and check
         run: tools/build-linux-cuda.sh
       - name: Runs
@@ -103,6 +107,10 @@ jobs:
     runs-on: windows-2022  # Visual Studio 2022: CUDA 13.0 rejects 2026
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/cache@v6  # gwnum, as in linux-gwnum
+        with:
+          path: .cache/gwnum
+          key: windows-cuda-gwnum-${{ hashFiles('tools/gwnum-version.txt', 'tools/get-gwnum.sh', 'tools/build-windows-cuda.ps1') }}
       - name: Build and check
         shell: pwsh
         run: tools/build-windows-cuda.ps1

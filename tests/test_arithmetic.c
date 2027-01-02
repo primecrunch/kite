@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (no_engine(o.backend)) return NO_ENGINE;
-    if (argc > 3) o.threads = (uint32_t)atoi(argv[3]);
+    if (argc > 3) o.threads = use_threads((uint32_t)atoi(argv[3]));
     char line[1000];
     int done = 0, refused = 0, i = 0;
     while (fgets(line, sizeof line, f)) {

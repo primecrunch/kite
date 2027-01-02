@@ -166,7 +166,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (no_engine(fft.backend)) return NO_ENGINE;
-    if (argc > 3) fft.threads = (uint32_t)atoi(argv[3]);
+    if (argc > 3) fft.threads = use_threads((uint32_t)atoi(argv[3]));
     snprintf(verified, sizeof verified, "%s.ckpt", PREFIX);
     snprintf(unverified, sizeof unverified, "%s.u.ckpt", PREFIX);
     int done = 0;

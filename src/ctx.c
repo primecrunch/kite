@@ -327,7 +327,7 @@ static int build_layout(kite_ctx *ctx) {
     return 0;
 }
 
-kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
+static kite_ctx *ctx_on(kite_backend b, uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
     if (c != -1 || k == 0 || (k & 1) == 0 || n < 8) return NULL;
     if (k >= (1ull << 30)) return NULL;
     kite_ctx *ctx = calloc(1, sizeof *ctx);
@@ -335,12 +335,7 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
     ctx->k = k;
     ctx->n = n;
     ctx->c = c;
-    kite_backend b = o ? o->backend : KITE_BACKEND_AUTO;
-    int plain = 0;  // the backend has its own layout and FFT length
-#ifdef KITE_HAVE_GWNUM
-    if (b == KITE_BACKEND_AUTO && k != 1) b = KITE_BACKEND_GWNUM;
-    plain = b == KITE_BACKEND_GWNUM;
-#endif
+    int plain = b == KITE_BACKEND_GWNUM;  // the backend has its own layout and FFT length
     ctx->L = plain           ? (o ? o->fft_len : 0)
            : o && o->fft_len ? o->fft_len
            : o && o->edge   ? kite_choose_fft_len_edge(k, n)
@@ -416,6 +411,24 @@ kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
 fail:
     kite_ctx_free(ctx);
     return NULL;
+}
+
+kite_ctx *kite_ctx_new(uint64_t k, uint64_t n, int32_t c, const kite_opts *o) {
+    kite_backend b = o ? o->backend : KITE_BACKEND_AUTO;
+#ifdef KITE_HAVE_GWNUM
+    if (b == KITE_BACKEND_AUTO && k != 1) {
+        // For a tiny n gwnum can have no FFT of the length asked for, as k has to fit in four words of it:
+        // on AVX-512 up to n = 2,000 with the largest k. The portable C does those, at no less than the
+        // length it needs, as the one asked for may be next after gwnum's.
+        kite_ctx *ctx = ctx_on(KITE_BACKEND_GWNUM, k, n, c, o);
+        if (ctx || n >= 10000) return ctx;
+        kite_opts portable = o ? *o : (kite_opts){0};
+        uint32_t L = kite_choose_fft_len(k, n);
+        if (portable.fft_len && portable.fft_len < L) portable.fft_len = L;
+        return ctx_on(b, k, n, c, &portable);
+    }
+#endif
+    return ctx_on(b, k, n, c, o);
 }
 
 void kite_ctx_distrust(kite_ctx *ctx) { ctx->suspect = 1; }

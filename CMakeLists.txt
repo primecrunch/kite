@@ -128,8 +128,9 @@ if(KITE_HAVE_GWNUM)
     target_link_options(kitelib PUBLIC -Wl,-no_pie)  # its assembly is not position independent
   else()
     # not position independent here either, and gwnum.ld aligns the assembly's data segment
-    target_link_libraries(kitelib PUBLIC ${KITE_GWNUM_DIR}/linux64/gwnum.a
-                                         ${KITE_GWNUM_DIR}/linux64/gwnum.ld stdc++)
+    # part of it is C++, whose library the CUDA link adds by itself, statically in a release
+    target_link_libraries(kitelib PUBLIC ${KITE_GWNUM_DIR}/linux64/gwnum.a ${KITE_GWNUM_DIR}/linux64/gwnum.ld
+                                         $<$<LINK_LANGUAGE:C>:stdc++>)
     target_link_options(kitelib PUBLIC -no-pie)
   endif()
   message(STATUS "kite: gwnum backend enabled (${KITE_GWNUM_DIR})")

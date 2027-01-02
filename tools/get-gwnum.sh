@@ -1,11 +1,11 @@
 #!/bin/bash
 # Downloads the source of a version of gwnum from mersenne.org, builds its library for this x86-64
 # machine and prints the folder to give CMake as KITE_GWNUM_DIR. Each version is downloaded once, and
-# kept in .cache/gwnum, which git ignores.
+# kept in .cache/gwnum, which git ignores, or in KITE_GWNUM_CACHE.
 #   tools/get-gwnum.sh              the version in tools/gwnum-version.txt, whose SHA-256 is there too
 #   tools/get-gwnum.sh 31.07b02     another one, which is not checked against anything
 # Needs curl, python3, make, and a C and a C++ compiler. gwnum has its own licence (gwnum's
-# license.txt, in the same folder): kite's releases do not include it.
+# license.txt, in the same folder): see THIRD-PARTY-NOTICES.md.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 read -r pinned sha < "$root/tools/gwnum-version.txt"
@@ -19,10 +19,11 @@ Darwin) os=mac64 ;;  # on Apple Silicon too, for an Intel build to run under Ros
 *) echo "gwnum is not set up for $(uname -s) here" >&2; exit 2 ;;
 esac
 
-dir=$root/.cache/gwnum/$version-$os
+cache=${KITE_GWNUM_CACHE:-$root/.cache/gwnum}
+dir=$cache/$version-$os
 [ -f "$dir/$os/gwnum.a" ] && { echo "$dir"; exit 0; }
-mkdir -p "$root/.cache/gwnum"
-work=$(mktemp -d "$root/.cache/gwnum/build.XXXXXX")
+mkdir -p "$cache"
+work=$(mktemp -d "$cache/build.XXXXXX")
 trap 'rm -rf "${work:?}"' EXIT
 url=https://www.mersenne.org/download/software/v$major/$major.$minor/p95v$major${minor}b$build.source.zip
 echo "gwnum $version: downloading $url" >&2

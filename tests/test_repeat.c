@@ -1,6 +1,7 @@
 // The same test run twice has to do the same arithmetic: the same round-off to the last bit and the same
-// redos, and on 1, 2 and 4 threads the same residue and proof files, which are GMP's (reference.csv).
-// A difference means kite read memory it had not set, or threads ran in an order they should not.
+// redos, and on 1, 2 and 4 threads (no more than the cores) the same residue and proof files, which are
+// GMP's (reference.csv). A difference means kite read memory it had not set, or threads ran in an order
+// they should not.
 // Usage: test_repeat CSV BACKEND [NMAX]
 #include "reference.h"
 
@@ -8,7 +9,7 @@ enum { POINTS = 16, NMIN = 2000, PARTS = 89 };  // every PARTS'th number from n 
 static const char *PREFIX = "test_repeat";
 
 int main(int argc, char **argv) {
-    static const uint32_t THREADS[] = {1, 1, 2, 2, 4, 4};
+    const uint32_t two = use_threads(2), four = use_threads(4), THREADS[] = {1, 1, two, two, four, four};
     enum { RUNS = sizeof THREADS / sizeof THREADS[0] };
     kite_backend backend;
     row *rows;
@@ -53,6 +54,6 @@ int main(int argc, char **argv) {
     }
     remove_files(PREFIX);
     free(rows);
-    printf("%d numbers, each twice on 1, 2 and 4 threads\n%s\n", count, fails ? "FAILED" : "PASSED");
+    printf("%d numbers, each twice on 1, %u and %u threads\n%s\n", count, two, four, fails ? "FAILED" : "PASSED");
     return fails != 0;
 }
